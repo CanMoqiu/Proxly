@@ -239,6 +239,15 @@ void main() {
     });
     await pumpHome(tester, language: 'en', scale: 1.3);
     expect(find.textContaining('Cards are hidden'), findsOneWidget);
+    void expectNoPressAnimation(Finder button) {
+      final style = tester.widget<TextButton>(button).style!;
+      expect(style.splashFactory, NoSplash.splashFactory);
+      expect(style.overlayColor!.resolve({WidgetState.pressed}),
+          Colors.transparent);
+    }
+
+    final editorButton = find.byKey(const ValueKey('home_customize_button'));
+    expectNoPressAnimation(editorButton);
     await toggleEditing(tester);
     await tester.pumpAndSettle();
     await scrollToTop(tester);
@@ -247,13 +256,22 @@ void main() {
     const icons = {
       DashboardCardId.status: Icons.sensors_rounded,
       DashboardCardId.traffic: Icons.data_usage_rounded,
-      DashboardCardId.overview: Icons.show_chart_rounded,
       DashboardCardId.operations: Icons.build_outlined,
     };
     for (final entry in icons.entries) {
       final icon = find.byKey(ValueKey('add_card_icon_${entry.key.name}'));
       expect(tester.widget<Icon>(icon).icon, entry.value);
     }
+    final overviewIcon = find.byKey(const ValueKey('add_card_icon_overview'));
+    expect(tester.widget<CustomPaint>(overviewIcon).painter, isNotNull);
+    expect(find.text('View, switch, and edit YAML configurations'),
+        findsOneWidget);
+    expect(
+        find.text('Adjust the proxy mode and common options'), findsOneWidget);
+    expectNoPressAnimation(editorButton);
+    expectNoPressAnimation(find.ancestor(
+        of: find.text('Reset layout'),
+        matching: find.byWidgetPredicate((widget) => widget is TextButton)));
     await tester.scrollUntilVisible(find.text('Reset layout'), 350,
         scrollable: find.byType(Scrollable).first);
     await tester.tap(find.text('Reset layout'));

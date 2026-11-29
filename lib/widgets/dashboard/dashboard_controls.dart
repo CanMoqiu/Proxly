@@ -1246,7 +1246,7 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
     if (_saving) return;
     final password = _controller.text;
     if (password.isEmpty) {
-      setState(() => _error = '请输入密码');
+      setState(() => _error = '请填写路由器 SSH 密码');
       return;
     }
     setState(() {
@@ -1267,7 +1267,7 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = '保存 SSH 密码失败，请重试';
+          _error = '无法保存这台设备的 SSH 密码，请重试';
         });
       }
     }
@@ -1278,34 +1278,32 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
     return PopScope(
         canPop: !_saving,
         child: AppDialog(
-          title: Text(tr('确认重启代理服务')),
+          title: Text(tr('重启代理服务？')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
             children: [
               Text(
-                'root@${widget.routerIp}',
+                '${tr('目标设备')} · ${widget.routerIp}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-              const SizedBox(height: 14),
-              if (widget.clearRuntimeLog) ...[
-                Text(tr('重启前会清空 OpenClash 运行日志。')),
-                const SizedBox(height: 8),
-              ],
+              Text(tr('重启期间，代理连接会短暂中断。')),
+              if (widget.clearRuntimeLog) Text(tr('本次会先清空 OpenClash 运行日志。')),
               if (_hasSavedPassword)
-                Text(tr('将使用设置页保存的 SSH 密码执行重启。如需更换密码，请到设置页修改。'))
+                Text(tr('将使用当前设备已保存的 SSH 密码。'))
               else ...[
-                Text(tr('设置页未保存 SSH 密码，本次输入后会同步保存到设置页。')),
-                const SizedBox(height: 10),
+                Text(tr('输入的密码会保存在 Proxly 的设备设置中。')),
                 TextField(
                   controller: _controller,
                   autofocus: true,
                   obscureText: _obscure,
                   onSubmitted: (_) => _confirm(),
                   decoration: InputDecoration(
-                    labelText: tr('SSH 密码'),
+                    labelText: tr('路由器 SSH 密码'),
                     errorText: _error == null ? null : tr(_error!),
                     suffixIcon: IconButton(
+                      tooltip: tr(_obscure ? '显示密码' : '隐藏密码'),
                       onPressed: () => setState(() => _obscure = !_obscure),
                       icon: Icon(
                         _obscure
@@ -1321,20 +1319,21 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
           actions: [
             TextButton(
               onPressed: _saving ? null : () => AppPopup.close(context),
-              child: Text(tr('取消')),
+              child: Text(tr('暂不重启')),
             ),
             FilledButton(
               onPressed: _saving ? null : _confirm,
               child: _saving
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 16,
                       height: 16,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
                         color: Colors.white,
+                        semanticsLabel: tr('正在保存路由器密码'),
                       ),
                     )
-                  : Text(tr('确认重启')),
+                  : Text(tr('立即重启')),
             ),
           ],
         ));

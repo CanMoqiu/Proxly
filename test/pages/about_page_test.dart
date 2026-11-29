@@ -28,6 +28,10 @@ void main() {
         .setMockMethodCallHandler(channel, null));
     await _pumpAboutPage(tester, 'zh_CN');
     await tester.ensureVisible(find.text('功能介绍'));
+    expect(find.text('github.com/CanMoqiu/Proxly#readme'), findsOneWidget);
+    expect(find.text('github.com/CanMoqiu/Proxly/releases'), findsOneWidget);
+    expect(find.text('github.com/CanMoqiu/Proxly/issues'), findsOneWidget);
+    expect(find.text('github.com/CanMoqiu/Proxly'), findsOneWidget);
     await tester.tap(find.text('功能介绍'));
     await tester.pumpAndSettle();
     expect(find.text('打开外部链接'), findsOneWidget);
@@ -70,6 +74,10 @@ void main() {
     expect(find.text('前往 GitHub 发布页下载 IPA，自签后手动安装。'), findsNothing);
     await tester.ensureVisible(find.text('iOS 安装与更新'));
     expect(find.text('iOS 安装与更新'), findsOneWidget);
+    expect(
+        find.text(
+            'github.com/CanMoqiu/Proxly/blob/main/docs/ios-selfsign.zh-CN.md'),
+        findsOneWidget);
     expect(find.text('下载 IPA、自签安装和覆盖更新说明'), findsNothing);
     expect(find.text('请附版本信息、复现步骤和已脱敏的截图'), findsNothing);
     expect(find.text('CanMoqiu/proxly'), findsNothing);

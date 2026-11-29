@@ -382,14 +382,30 @@ const _english = <String, String>{
       'Clearing the Fake IP cache timed out. Check the controller connection.',
   '当前内核不支持清空 Fake IP 缓存':
       'This core does not support clearing the Fake IP cache.',
-  '重启前会清空 OpenClash 运行日志。':
-      'The OpenClash runtime log will be cleared before restart.',
+  '重启代理服务？': 'Restart the proxy service?',
+  '目标设备': 'Target device',
+  '重启期间，代理连接会短暂中断。':
+      'Proxy connections will briefly disconnect during the restart.',
+  '本次会先清空 OpenClash 运行日志。': 'The OpenClash runtime log will be cleared first.',
+  '将使用当前设备已保存的 SSH 密码。': 'The saved SSH password for this device will be used.',
+  '输入的密码会保存在 Proxly 的设备设置中。':
+      'The password you enter will be saved in Proxly’s device settings.',
+  '路由器 SSH 密码': 'Router SSH password',
+  '请填写路由器 SSH 密码': 'Enter the router SSH password',
+  '无法保存这台设备的 SSH 密码，请重试':
+      'Could not save the SSH password for this device. Try again.',
+  '显示密码': 'Show password',
+  '隐藏密码': 'Hide password',
+  '暂不重启': 'Not now',
+  '正在保存路由器密码': 'Saving the router password',
   '清空 OpenClash 运行日志失败，未重启代理服务':
       'Could not clear the OpenClash runtime log. The proxy service was not restarted.',
   '控制器连接与内核信息': 'Controller connection and core details',
   '订阅用量与剩余配额': 'Subscription usage and remaining quota',
   '活动连接、累计流量与实时速率': 'Active connections, total traffic, and live speeds',
   '处理缓存、连接与代理服务': 'Manage caches, connections, and the proxy service',
+  '查看、切换和编辑 YAML 配置': 'View, switch, and edit YAML configurations',
+  '调整代理模式与常用选项': 'Adjust the proxy mode and common options',
   'Proxly 是一款 Android 和 iOS 软路由代理管理客户端。'
           '支持切换多台设备、查看流量与连接，以及管理 OpenClash、Nikki 的 YAML 配置。':
       'Proxly is a router proxy management client for Android and iOS. '
@@ -519,8 +535,6 @@ const _english = <String, String>{
   '检查连接': 'Check connection',
   '检查失败，重试': 'Check failed. Retry',
   '检查中…': 'Checking…',
-  '将使用设置页保存的 SSH 密码执行重启。如需更换密码，请到设置页修改。':
-      'The restart uses the SSH password saved in Settings. Change it in Settings if needed.',
   '解压后未找到 index.html，发布包格式有误':
       'index.html was not found after extraction. The release package is invalid',
   '仅首尾': 'First and last only',
@@ -660,8 +674,6 @@ const _english = <String, String>{
   '编码': 'Encoding',
   '尚未读取': 'Not loaded yet',
   '设置': 'Settings',
-  '设置页未保存 SSH 密码，本次输入后会同步保存到设置页。':
-      'No SSH password is saved in Settings. This password will also be saved there.',
   '设置已保存': 'Settings saved',
   '已临时切换代理后端，下次冷启动或后台满 5 分钟返回后将重新识别':
       'Proxy backend switched temporarily. Detection resumes on the next cold start or after 5 minutes in the background.',

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxly/app_route_observer.dart';
 import 'package:proxly/l10n/app_locale.dart';
@@ -522,6 +523,50 @@ void main() {
 
     final listView = tester.widget<ListView>(find.byType(ListView).first);
     expect(listView.physics, isA<ClampingScrollPhysics>());
+  });
+
+  testWidgets(
+      'manual restart explains the target, interruption, and log cleanup',
+      (tester) async {
+    showAllCards(tester);
+    SharedPreferences.setMockInitialValues({
+      'app_language': 'en',
+      'clash_host': 'router.local:9090',
+      'router_tool': 'openClash',
+      'optional_settings_visible': true,
+    });
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const secureStorage =
+        MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+    messenger.setMockMethodCallHandler(secureStorage, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(secureStorage, null));
+    await AppLocaleController.instance.load();
+    await tester.pumpWidget(const MaterialApp(
+      home: _DashboardHarness(autoLoad: false),
+    ));
+    final restart = find.byKey(const ValueKey('maintenance_restart'));
+    await tester.ensureVisible(restart);
+    await tester.tap(restart);
+    await tester.pumpAndSettle();
+    expect(find.text('Restart the proxy service?'), findsOneWidget);
+    expect(find.text('Target device · router.local'), findsOneWidget);
+    expect(
+        find.text(
+            'Proxy connections will briefly disconnect during the restart.'),
+        findsOneWidget);
+    expect(find.text('The OpenClash runtime log will be cleared first.'),
+        findsOneWidget);
+    expect(find.text('Router SSH password'), findsOneWidget);
+    expect(
+        find.text(
+            'The password you enter will be saved in Proxly’s device settings.'),
+        findsOneWidget);
+    await tester.tap(find.text('Restart now'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter the router SSH password'), findsOneWidget);
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    expect(find.text('Restart the proxy service?'), findsNothing);
   });
 
   testWidgets('maintenance actions require confirmation', (tester) async {

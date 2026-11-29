@@ -31,6 +31,14 @@ class DashboardCardList extends StatefulWidget {
 }
 
 class _DashboardCardListState extends State<DashboardCardList> {
+  static final _editorButtonStyle = DashboardButtonStyle.action.copyWith(
+    splashFactory: NoSplash.splashFactory,
+    overlayColor: WidgetStateProperty.resolveWith(
+      (states) =>
+          states.contains(WidgetState.pressed) ? Colors.transparent : null,
+    ),
+  );
+
   final _scrollController = ScrollController();
   int _footerRevealGeneration = 0;
 
@@ -124,7 +132,7 @@ class _DashboardCardListState extends State<DashboardCardList> {
                           fontSize: 12, color: palette.textSecondary)),
                 const SizedBox(height: DashboardButtonStyle.spacing),
                 TextButton(
-                    style: DashboardButtonStyle.action,
+                    style: _editorButtonStyle,
                     onPressed: () {
                       widget.onSave(layout.reset());
                       _revealFooter();
@@ -140,7 +148,7 @@ class _DashboardCardListState extends State<DashboardCardList> {
               TextButton.icon(
                 key: const ValueKey('home_customize_button'),
                 onPressed: widget.onEditPressed,
-                style: DashboardButtonStyle.action,
+                style: _editorButtonStyle,
                 icon: Icon(
                     editing
                         ? Icons.check_rounded
