@@ -557,6 +557,14 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(find.text('Close all connections?'), findsNothing);
+
+    final fakeIp = find.byKey(const ValueKey('maintenance_flush_fake_ip'));
+    await tester.ensureVisible(fakeIp);
+    await tester.tap(fakeIp);
+    await tester.pumpAndSettle();
+    expect(find.text('Clear the Fake IP cache?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('quick setting changes apply immediately without restart',

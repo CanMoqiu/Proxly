@@ -192,19 +192,26 @@ class ClashService {
           ? ConnectionSettingsStore.instance.runRemoteOperation(action)
           : action();
 
-  Future<void> flushDnsCache() => _remote(() async {
+  Future<void> flushDnsCache() =>
+      _flushCache('/cache/dns/flush', '当前 Clash 内核不支持清理 DNS 缓存');
+
+  Future<void> flushFakeIpCache() =>
+      _flushCache('/cache/fakeip/flush', '当前内核不支持清空 Fake IP 缓存');
+
+  Future<void> _flushCache(String path, String unsupportedMessage) =>
+      _remote(() async {
         if (identical(this, _instance)) await ensureConfigLoaded();
         if (_config == null) throw Exception(tr('未配置 Clash 地址'));
-        final uri = Uri.parse('http://${_config!.host}/cache/dns/flush');
+        final uri = Uri.parse('http://${_config!.host}$path');
         final response = await _client
             .post(uri, headers: _config!.headers)
             .timeout(const Duration(seconds: 5));
         if (response.statusCode >= 200 && response.statusCode < 300) return;
-        if (response.statusCode == 401) {
+        if (response.statusCode == 401 || response.statusCode == 403) {
           throw Exception(tr('Token 错误'));
         }
-        if (response.statusCode == 404) {
-          throw Exception(tr('当前 Clash 内核不支持清理 DNS 缓存'));
+        if (response.statusCode == 404 || response.statusCode == 405) {
+          throw Exception(tr(unsupportedMessage));
         }
         throw Exception(tr('请求失败 ${response.statusCode}'));
       });

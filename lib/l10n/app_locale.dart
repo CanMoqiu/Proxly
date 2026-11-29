@@ -373,6 +373,35 @@ const _english = <String, String>{
   'Clash 控制中心': 'Clash Control Center',
   'Clash 配置文件': 'Clash configuration files',
   'DNS 缓存已清理': 'DNS cache cleared',
+  'Fake IP 缓存已清空': 'Fake IP cache cleared',
+  '清空 Fake IP 缓存': 'Clear Fake IP cache',
+  '清空 Fake IP 缓存？': 'Clear the Fake IP cache?',
+  '清空后，内核会在下一次 DNS 查询时重新建立 Fake IP 映射。':
+      'The core will rebuild Fake IP mappings as new DNS queries arrive.',
+  '清空 Fake IP 缓存超时，请检查控制器连接':
+      'Clearing the Fake IP cache timed out. Check the controller connection.',
+  '当前内核不支持清空 Fake IP 缓存':
+      'This core does not support clearing the Fake IP cache.',
+  '重启前会清空 OpenClash 运行日志。':
+      'The OpenClash runtime log will be cleared before restart.',
+  '清空 OpenClash 运行日志失败，未重启代理服务':
+      'Could not clear the OpenClash runtime log. The proxy service was not restarted.',
+  '控制器连接与内核信息': 'Controller connection and core details',
+  '订阅用量与剩余配额': 'Subscription usage and remaining quota',
+  '活动连接、累计流量与实时速率': 'Active connections, total traffic, and live speeds',
+  '处理缓存、连接与代理服务': 'Manage caches, connections, and the proxy service',
+  'Proxly 是一款 Android 和 iOS 软路由代理管理客户端。'
+          '支持切换多台设备、查看流量与连接，以及管理 OpenClash、Nikki 的 YAML 配置。':
+      'Proxly is a router proxy management client for Android and iOS. '
+          'Switch devices, monitor traffic and connections, and manage YAML configurations for OpenClash and Nikki.',
+  '查看功能、兼容要求与上手指南': 'Explore features, requirements, and setup',
+  '查看各版本的改动与安装包': 'See release notes and downloads',
+  '了解 IPA 下载、安装与续签': 'Learn how to download, install, and renew the IPA',
+  '查看已知问题或提交反馈': 'Browse known issues or report a problem',
+  '浏览代码与贡献指南': 'Browse the source code and contribution guide',
+  '查看内置 Web 面板的上游项目': 'Visit the project behind the bundled web panel',
+  'Proxly 是独立项目，与 Clash、OpenClash、Mihomo、Nikki 和 Zashboard 无官方关联。':
+      'Proxly is independent of Clash, OpenClash, Mihomo, Nikki, and Zashboard.',
   'DNS模式': 'DNS mode',
   'GitHub API 返回格式异常': 'GitHub API returned an unexpected response',
   'GitHub API 请求频率超限，请稍后再试':

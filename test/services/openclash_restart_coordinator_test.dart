@@ -5,6 +5,31 @@ import 'package:proxly/services/openclash_restart_coordinator.dart';
 import 'package:proxly/services/connection_settings_store.dart';
 
 void main() {
+  test(
+      'manual log cleanup uses the explicit restart path and can be disabled on retry',
+      () async {
+    final events = <String>[];
+    final coordinator = OpenClashRestartCoordinator(
+      restartCommand: (_) async => events.add('plain restart'),
+      restartWithLogCleanup: (_) async {
+        events.add('clear log');
+        throw StateError('Could not clear log');
+      },
+      healthProbe: () async => events.add('health'),
+      delay: (_) async {},
+      requiredHealthyChecks: 1,
+    );
+    addTearDown(coordinator.dispose);
+    final result = await coordinator.restart(clearRuntimeLog: true);
+    expect(result.success, isFalse);
+    expect(result.changesPersisted, isFalse);
+    expect(events, ['clear log']);
+
+    final retry = await coordinator.retryLast(clearRuntimeLog: false);
+    expect(retry.success, isTrue);
+    expect(events, ['clear log', 'plain restart', 'health']);
+  });
+
   test('retry cannot restart a different connection or adapter', () async {
     var restarts = 0;
     final coordinator = OpenClashRestartCoordinator(

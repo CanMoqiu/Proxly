@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
+import '../services/clash_host_validator.dart';
 import '../services/router_tool.dart';
 import '../theme/app_theme.dart';
 import 'adaptive_ui.dart';
@@ -44,6 +45,7 @@ class ControllerFormFields extends StatefulWidget {
     this.addressError = false,
     this.editedFields = const {},
     this.backendEdited = false,
+    this.fillControllerDefaultsOnBlur = false,
     this.onChanged,
   });
 
@@ -54,6 +56,7 @@ class ControllerFormFields extends StatefulWidget {
   final bool enabled, addressError;
   final Set<TextEditingController> editedFields;
   final bool backendEdited;
+  final bool fillControllerDefaultsOnBlur;
   final ValueChanged<String>? onChanged;
 
   @override
@@ -99,6 +102,9 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
               '192.168.1.1',
               'controller_address_field',
               focusNode: widget.addressFocus,
+              defaultOnBlur: widget.fillControllerDefaultsOnBlur
+                  ? () => '192.168.1.1'
+                  : null,
               keyboardType: TextInputType.url,
               error: widget.addressError,
             ),
@@ -107,6 +113,12 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
               widget.port,
               '9090',
               'controller_port_field',
+              defaultOnBlur: widget.fillControllerDefaultsOnBlur
+                  ? () =>
+                      ClashHostValidator.parseEndpoint(widget.address.text)
+                          ?.portText ??
+                      '9090'
+                  : null,
               keyboardType: TextInputType.number,
             ),
             _field(
@@ -145,6 +157,7 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
     String fieldKey, {
     TextInputType? keyboardType,
     FocusNode? focusNode,
+    String Function()? defaultOnBlur,
     bool error = false,
     bool obscure = false,
     VoidCallback? onToggle,
@@ -171,6 +184,12 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
         if (focused) {
           controller.selection =
               TextSelection.collapsed(offset: controller.text.length);
+        } else if (defaultOnBlur != null &&
+            widget.enabled &&
+            controller.text.trim().isEmpty) {
+          final value = defaultOnBlur();
+          controller.text = value;
+          widget.onChanged?.call(value);
         }
       },
       child: TextField(

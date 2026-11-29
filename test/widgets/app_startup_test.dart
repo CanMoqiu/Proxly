@@ -9,6 +9,30 @@ import 'package:proxly/widgets/app_startup.dart';
 import 'package:proxly/l10n/app_locale.dart';
 
 void main() {
+  testWidgets('startup and first page use the saved theme on a dark system',
+      (tester) async {
+    final dispatcher = tester.binding.platformDispatcher;
+    dispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(dispatcher.clearPlatformBrightnessTestValue);
+    final startup = Completer<bool>();
+    await tester.pumpWidget(AppStartup(
+      themeMode: ThemeMode.light,
+      initialize: () => startup.future,
+      cacheMaintenance: StartupCacheMaintenance(
+        cleanupApk: () async {},
+        cleanupPanel: () async {},
+      ),
+    ));
+    expect(Theme.of(tester.element(find.text('Proxly'))).brightness,
+        Brightness.light);
+
+    startup.complete(true);
+    await tester.pump();
+    expect(Theme.of(tester.element(find.byType(SetupWizardPage))).brightness,
+        Brightness.light);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('the first page renders while file cleanup is still pending',
       (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

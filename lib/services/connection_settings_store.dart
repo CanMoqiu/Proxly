@@ -54,6 +54,11 @@ class ConnectionSettingsStore extends ChangeNotifier {
   ConnectionSettingsChange? lastChange;
   int revision = 0;
   Future<void>? _controllerWrite;
+  ({String deviceId, ConnectionSettings settings})? _loadedSettings;
+  ConnectionSettings? get loadedSettings =>
+      _loadedSettings?.deviceId == activeDevice?.id
+          ? _loadedSettings?.settings
+          : null;
   final profilesChanged = ValueNotifier<int>(0);
   DeviceProfile? activeDevice;
   int deviceGeneration = 0;
@@ -103,6 +108,7 @@ class ConnectionSettingsStore extends ChangeNotifier {
   }
 
   void _notify(ConnectionSettingsChange change) {
+    _loadedSettings = null;
     lastChange = change;
     revision++;
     if (change == ConnectionSettingsChange.device ||
@@ -548,10 +554,20 @@ class ConnectionSettingsStore extends ChangeNotifier {
     final catalog = _DeviceCatalog.read(prefs);
     if (catalog != null) {
       final device = catalog.active;
-      return device == null
-          ? const ConnectionSettings(host: '', token: '', sshPassword: '')
-          : device._loadSettings();
+      if (device == null) {
+        _loadedSettings = null;
+        return const ConnectionSettings(host: '', token: '', sshPassword: '');
+      }
+      try {
+        final settings = await device._loadSettings();
+        _loadedSettings = (deviceId: device.id, settings: settings);
+        return settings;
+      } catch (_) {
+        _loadedSettings = null;
+        rethrow;
+      }
     }
+    _loadedSettings = null;
     try {
       return ConnectionSettings(
         host: prefs.getString('clash_host') ?? '',
@@ -719,6 +735,7 @@ class ConnectionSettingsStore extends ChangeNotifier {
         await prefs.remove('router_tool_confirmed');
         await prefs.remove('proxy_core');
         await AppSecureStorage.deleteAll();
+        _loadedSettings = null;
         expireTemporaryBackendSelections();
         lastChange = ConnectionSettingsChange.reset;
         revision++;

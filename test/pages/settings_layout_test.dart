@@ -9,6 +9,62 @@ import 'package:proxly/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('settings starts filled and supplies defaults only on blur',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'app_language': 'en'});
+    final stored = <String, String>{};
+    const channel =
+        MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final key = (call.arguments as Map?)?['key'] as String?;
+      if (call.method == 'write') {
+        stored[key!] = (call.arguments as Map)['value'] as String;
+      }
+      if (call.method == 'read') return stored[key];
+      if (call.method == 'delete') stored.remove(key);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final store = ConnectionSettingsStore.instance;
+    await store.saveController(
+      deviceName: 'Saved controller',
+      host: 'router.local:9095',
+      token: 'secret',
+      sshPassword: '',
+      routerTool: RouterTool.generic,
+    );
+    await store.load();
+    await AppLocaleController.instance.load();
+    await tester.pumpWidget(AppLocaleScope(
+      controller: AppLocaleController.instance,
+      child: const MaterialApp(home: SettingsPage()),
+    ));
+    final address = find.byKey(const ValueKey('controller_address_field'));
+    final port = find.byKey(const ValueKey('controller_port_field'));
+    final secret = find.byKey(const ValueKey('controller_secret_field'));
+    String value(Finder finder) =>
+        tester.widget<TextField>(finder).controller!.text;
+    expect(value(address), 'router.local');
+    expect(value(port), '9095');
+
+    await tester.enterText(address, '');
+    expect(value(address), isEmpty);
+    await tester.tap(port);
+    await tester.pumpAndSettle();
+    expect(value(address), '192.168.1.1');
+    await tester.enterText(port, '');
+    expect(value(port), isEmpty);
+    await tester.ensureVisible(secret);
+    await tester.tap(secret);
+    await tester.pumpAndSettle();
+    expect(value(port), '9090');
+    expect((await store.load()).host, 'router.local:9095');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await store.clearConnectionData();
+  });
+
   testWidgets(
       'background identity recognition preserves an unsaved controller address',
       (tester) async {

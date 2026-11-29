@@ -8,17 +8,19 @@ import 'dashboard_button_style.dart';
 class ClashOperationsCard extends StatelessWidget {
   final String restartLabel;
   final bool canRestart;
-  final bool busy, flushingDns, closingConnections;
-  final VoidCallback onRestart, onFlushDns, onCloseConnections;
+  final bool busy, flushingDns, flushingFakeIp, closingConnections;
+  final VoidCallback onRestart, onFlushDns, onFlushFakeIp, onCloseConnections;
   const ClashOperationsCard(
       {super.key,
       required this.restartLabel,
       this.canRestart = true,
       required this.busy,
       required this.flushingDns,
+      required this.flushingFakeIp,
       required this.closingConnections,
       required this.onRestart,
       required this.onFlushDns,
+      required this.onFlushFakeIp,
       required this.onCloseConnections});
   @override
   Widget build(BuildContext context) {
@@ -81,6 +83,17 @@ class ClashOperationsCard extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: DashboardButtonStyle.spacing),
+          SizedBox(
+            width: double.infinity,
+            child: DashboardOperationButton(
+              key: const ValueKey('maintenance_flush_fake_ip'),
+              label: tr(flushingFakeIp ? '清理中' : '清空 Fake IP 缓存'),
+              icon: Icons.cached_rounded,
+              enabled: !busy,
+              onTap: onFlushFakeIp,
+            ),
           ),
         ],
       ),

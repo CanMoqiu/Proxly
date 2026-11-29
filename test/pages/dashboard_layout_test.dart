@@ -195,6 +195,12 @@ void main() {
     final addTitle = find.descendant(
         of: addTraffic,
         matching: find.text(dashboardCardTitle(DashboardCardId.traffic)));
+    final trafficIcon = find.byKey(const ValueKey('add_card_icon_traffic'));
+    expect(tester.getCenter(addButton).dx,
+        lessThan(tester.getCenter(trafficIcon).dx));
+    expect(tester.getCenter(trafficIcon).dx,
+        lessThan(tester.getCenter(addTitle).dx));
+    await tester.tap(trafficIcon);
     await tester.tapAt(tester.getCenter(addTitle));
     final addBounds = tester.getRect(addTraffic);
     await tester.tapAt(Offset(addBounds.right - 8, addBounds.center.dy));
@@ -203,6 +209,7 @@ void main() {
     await tester.tap(addButton);
     await tester.pumpAndSettle();
     expect(addTraffic, findsNothing);
+    expect(trafficIcon, findsNothing);
     expect(find.byKey(const ValueKey('dashboard_traffic')), findsOneWidget);
     await toggleEditing(tester);
     expect(find.byKey(const ValueKey('dashboard_status')), findsNothing);
@@ -237,6 +244,16 @@ void main() {
     await scrollToTop(tester);
     expect(find.text('Available to add'), findsOneWidget);
     expect(find.byKey(const ValueKey('add_status')), findsOneWidget);
+    const icons = {
+      DashboardCardId.status: Icons.sensors_rounded,
+      DashboardCardId.traffic: Icons.data_usage_rounded,
+      DashboardCardId.overview: Icons.show_chart_rounded,
+      DashboardCardId.operations: Icons.build_outlined,
+    };
+    for (final entry in icons.entries) {
+      final icon = find.byKey(ValueKey('add_card_icon_${entry.key.name}'));
+      expect(tester.widget<Icon>(icon).icon, entry.value);
+    }
     await tester.scrollUntilVisible(find.text('Reset layout'), 350,
         scrollable: find.byType(Scrollable).first);
     await tester.tap(find.text('Reset layout'));

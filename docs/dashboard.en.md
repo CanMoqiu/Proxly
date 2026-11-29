@@ -16,7 +16,7 @@ A backend you select and save in Settings takes priority. Automatic detection re
 
 Open **Settings → Controller settings → Switch** to see the device list. Select a device to switch immediately, or use **Add device** to save a separate address, credentials, and backend. To edit an existing device, switch to it first, then edit and save the controller card. Swipe left on an inactive device to delete it after confirmation. Wait for any active remote operation to finish before switching.
 
-An orange outline marks an unsaved field. Leaving the Settings tab restores the saved form values.
+An orange outline marks an unsaved field. Leaving an empty controller address or port field fills in `192.168.1.1` or `9090`, respectively. Leaving the Settings tab restores the saved form values.
 
 ## Home
 
@@ -26,6 +26,8 @@ Open **Customize dashboard** at the bottom. Touch and hold a card to reorder it,
 
 Devices and proxy backends share the Home layout. Unsupported cards and options disappear from Home and Customize dashboard. Available cards return to their saved positions. Cards that have never been arranged follow the arranged cards. Manually hidden cards stay hidden.
 
+Use **Clear Fake IP cache** under **Runtime actions** if stale mappings affect domain access after a DNS or Fake IP configuration change. The core rebuilds mappings as new DNS queries arrive.
+
 ## App updates
 
 - In **Settings → About Proxly**, check for updates or turn off automatic update checks. Automatic checks run at startup at most once every 24 hours. **Skip this version** applies to both automatic and manual checks.
@@ -34,6 +36,8 @@ Devices and proxy backends share the Home layout. Unsupported cards and options 
 ## Optional settings
 
 Advanced options hides **Connections tab content** and **Show floating theme button** by default. Tap the app icon on About five times to show these options. Tap it five more times to hide them. Saved preferences remain active.
+
+While these options are visible, restarting OpenClash manually from **Runtime actions** clears its runtime log first. The confirmation dialog shows this behavior. If clearing the log fails, the service keeps running.
 
 ## Adapter support
 

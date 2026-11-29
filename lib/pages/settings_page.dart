@@ -77,6 +77,7 @@ class _SettingsPageState extends State<SettingsPage>
   Future<void>? _settingsReload;
   bool _updatingControllerValues = false;
   bool _settingsLoadFailed = false;
+  bool _hasLoadedSettings = false;
   String? _testResult;
   bool _testSuccess = false;
 
@@ -89,7 +90,12 @@ class _SettingsPageState extends State<SettingsPage>
     _tokenController.addListener(_clearTestResultOnInput);
     _sshPortController.addListener(_clearTestResultOnInput);
     _sshPasswordController.addListener(_clearTestResultOnInput);
-    _loadSettings();
+    final store = ConnectionSettingsStore.instance;
+    if (store.loadedSettings case final settings?) {
+      _applyLoadedSettings(settings, store.activeDevice?.name);
+    } else {
+      unawaited(_loadSettings());
+    }
   }
 
   @override
@@ -179,26 +185,29 @@ class _SettingsPageState extends State<SettingsPage>
     try {
       final settings = await store.load();
       if (!mounted || revision != _settingsRevision) return;
-      final endpoint = ClashHostValidator.parseEndpoint(settings.host);
-      setState(() {
-        _settingsLoadFailed = false;
-        _savedRouterTool = settings.routerTool;
-        _savedCore = settings.core;
-        _savedFields = {
-          _deviceNameController: store.activeDevice?.name ?? '',
-          _hostController: endpoint?.hostname ?? '',
-          _controllerPort: endpoint?.portText ?? '',
-          _tokenController: settings.token,
-          _sshPasswordController: settings.sshPassword,
-          _sshPortController: settings.sshPort.toString(),
-        };
-        _restoreSavedController();
-      });
+      setState(() => _applyLoadedSettings(settings, store.activeDevice?.name));
     } catch (_) {
       if (mounted && revision == _settingsRevision) {
         setState(() => _settingsLoadFailed = true);
       }
     }
+  }
+
+  void _applyLoadedSettings(ConnectionSettings settings, String? deviceName) {
+    final endpoint = ClashHostValidator.parseEndpoint(settings.host);
+    _hasLoadedSettings = true;
+    _settingsLoadFailed = false;
+    _savedRouterTool = settings.routerTool;
+    _savedCore = settings.core;
+    _savedFields = {
+      _deviceNameController: deviceName ?? '',
+      _hostController: endpoint?.hostname ?? '',
+      _controllerPort: endpoint?.portText ?? '',
+      _tokenController: settings.token,
+      _sshPasswordController: settings.sshPassword,
+      _sshPortController: settings.sshPort.toString(),
+    };
+    _restoreSavedController();
   }
 
   Future<void> _setTheme(ThemeMode mode) async {
@@ -552,69 +561,75 @@ class _SettingsPageState extends State<SettingsPage>
                           onPressed: _loadSettings,
                           child: Text(tr('重试')),
                         ),
-                      ],
-                      ControllerFormFields(
-                        name: _deviceNameController,
-                        address: _hostController,
-                        port: _controllerPort,
-                        secret: _tokenController,
-                        sshPort: _sshPortController,
-                        sshSecret: _sshPasswordController,
-                        backend: _backendChoice ?? _routerTool,
-                        backendEdited: _backendChoice != null &&
-                            _backendChoice != _savedRouterTool,
-                        onChooseBackend: _chooseBackend,
-                        enabled: !_saving && !_switchingDevice,
-                        editedFields: {
-                          for (final entry in _savedFields.entries)
-                            if (entry.key.text != entry.value) entry.key,
-                        },
-                        onChanged: (_) => setState(() {}),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: _testing || _saving || _switchingDevice
-                                  ? null
-                                  : _testConnection,
-                              style: DashboardButtonStyle.action,
-                              child: _testing
-                                  ? const SizedBox.square(
-                                      dimension: 16,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2),
-                                    )
-                                  : AdaptiveSingleLineText(tr('测试连接')),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            flex: 2,
-                            child: FilledButton(
-                              onPressed: _testing || _saving || _switchingDevice
-                                  ? null
-                                  : _saveSettings,
-                              style: DashboardButtonStyle.action,
-                              child: _saving
-                                  ? const SizedBox.square(
-                                      dimension: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : AdaptiveSingleLineText(tr('保存')),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_testResult case final result?)
-                        ControllerTestFeedback(
-                          message: result,
-                          success: _testSuccess,
+                      ] else if (!_hasLoadedSettings)
+                        const LinearProgressIndicator(),
+                      if (_hasLoadedSettings && !_settingsLoadFailed) ...[
+                        ControllerFormFields(
+                          name: _deviceNameController,
+                          address: _hostController,
+                          port: _controllerPort,
+                          secret: _tokenController,
+                          sshPort: _sshPortController,
+                          sshSecret: _sshPasswordController,
+                          backend: _backendChoice ?? _routerTool,
+                          backendEdited: _backendChoice != null &&
+                              _backendChoice != _savedRouterTool,
+                          onChooseBackend: _chooseBackend,
+                          enabled: !_saving && !_switchingDevice,
+                          fillControllerDefaultsOnBlur: widget.active,
+                          editedFields: {
+                            for (final entry in _savedFields.entries)
+                              if (entry.key.text != entry.value) entry.key,
+                          },
+                          onChanged: (_) => setState(() {}),
                         ),
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed:
+                                    _testing || _saving || _switchingDevice
+                                        ? null
+                                        : _testConnection,
+                                style: DashboardButtonStyle.action,
+                                child: _testing
+                                    ? const SizedBox.square(
+                                        dimension: 16,
+                                        child: CircularProgressIndicator(
+                                            strokeWidth: 2),
+                                      )
+                                    : AdaptiveSingleLineText(tr('测试连接')),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              flex: 2,
+                              child: FilledButton(
+                                onPressed:
+                                    _testing || _saving || _switchingDevice
+                                        ? null
+                                        : _saveSettings,
+                                style: DashboardButtonStyle.action,
+                                child: _saving
+                                    ? const SizedBox.square(
+                                        dimension: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : AdaptiveSingleLineText(tr('保存')),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_testResult case final result?)
+                          ControllerTestFeedback(
+                            message: result,
+                            success: _testSuccess,
+                          ),
+                      ],
                     ],
                   ),
                 ),

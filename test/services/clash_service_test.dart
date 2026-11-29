@@ -206,6 +206,37 @@ void main() {
     });
   });
 
+  group('flushFakeIpCache', () {
+    test('posts to the Fake IP endpoint with controller authorization',
+        () async {
+      final service = ClashService.forTesting(
+        config: const ClashConfig(host: '192.168.1.1:9090', token: 'secret'),
+        client: MockClient((request) async {
+          expect(request.method, 'POST');
+          expect(request.url.path, '/cache/fakeip/flush');
+          expect(request.headers['Authorization'], 'Bearer secret');
+          return http.Response('', 204);
+        }),
+      );
+      await service.flushFakeIpCache();
+    });
+
+    test('reports an unsupported core without falling back to the DNS cache',
+        () async {
+      final service = ClashService.forTesting(
+        config: const ClashConfig(host: '192.168.1.1:9090', token: ''),
+        client: MockClient((request) async {
+          expect(request.url.path, '/cache/fakeip/flush');
+          return http.Response('', 405);
+        }),
+      );
+      await expectLater(
+          service.flushFakeIpCache(),
+          throwsA(predicate(
+              (error) => error.toString().contains('clearing the Fake IP'))));
+    });
+  });
+
   group('closeAllConnections', () {
     test('deletes the Mihomo connections endpoint with authorization',
         () async {

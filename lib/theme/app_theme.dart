@@ -108,6 +108,12 @@ abstract final class AppTheme {
   static const Color lightPrimary = Color(0xFF1A73E8);
   static const Color darkPrimary = Color(0xFF438FD1);
 
+  static ThemeMode modeFromPreference(Object? value) => switch (value) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      };
+
   static ThemeData light() => _build(
         brightness: Brightness.light,
         primary: lightPrimary,

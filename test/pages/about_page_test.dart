@@ -31,6 +31,10 @@ void main() {
     await tester.tap(find.text('功能介绍'));
     await tester.pumpAndSettle();
     expect(find.text('打开外部链接'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byType(Dialog), matching: find.text('查看功能、兼容要求与上手指南')),
+        findsOneWidget);
     expect(launches, 0);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();

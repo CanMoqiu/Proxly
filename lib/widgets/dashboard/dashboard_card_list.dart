@@ -4,6 +4,7 @@ import '../../services/dashboard_layout_store.dart';
 import '../../theme/app_theme.dart';
 import '../adaptive_ui.dart';
 import 'dashboard_card_titles.dart';
+import 'dashboard_card_header.dart';
 import 'dashboard_button_style.dart';
 import 'dashboard_reorderable_list.dart';
 
@@ -197,14 +198,6 @@ class _AddDashboardCard extends StatelessWidget {
     final palette = AppPalette.of(context);
     final theme = Theme.of(context);
     final title = dashboardCardTitle(id);
-    final icon = switch (id) {
-      DashboardCardId.status => Icons.monitor_heart_outlined,
-      DashboardCardId.traffic => Icons.swap_vert_rounded,
-      DashboardCardId.overview => Icons.bar_chart_rounded,
-      DashboardCardId.currentYaml => Icons.description_outlined,
-      DashboardCardId.operations => Icons.bolt_rounded,
-      DashboardCardId.quickSettings => Icons.tune_rounded,
-    };
     return Material(
       color: palette.surface,
       shape: RoundedRectangleBorder(
@@ -228,23 +221,7 @@ class _AddDashboardCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 2),
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: palette.inputBackground,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(icon, size: 20, color: palette.textSecondary),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                title,
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(fontWeight: FontWeight.w600),
-              ),
-            ),
+            Expanded(child: DashboardCardHeader(card: id)),
           ],
         ),
       ),
