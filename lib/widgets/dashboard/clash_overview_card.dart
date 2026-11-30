@@ -6,6 +6,8 @@ import '../../theme/app_theme.dart';
 import '../adaptive_ui.dart';
 import '../../utils/traffic_formatter.dart';
 
+const _speedTickDivisions = 4;
+
 class ClashOverviewCard extends StatelessWidget {
   final int activeConnections, totalDownload, totalUpload;
   final List<double> downloadSpeeds, uploadSpeeds;
@@ -28,8 +30,11 @@ class ClashOverviewCard extends StatelessWidget {
     final textPrimary = palette.textPrimary,
         textSecondary = palette.textSecondary;
     final primary = Theme.of(context).colorScheme.primary;
-    double maxChartSpeed = [...downloadSpeeds, ...uploadSpeeds]
+    final maxChartSpeed = [...downloadSpeeds, ...uploadSpeeds]
         .fold(1024.0, (a, b) => a > b ? a : b);
+    const chartHeight = 100.0;
+    const tickFontSize = 9.0;
+    final tickHeight = MediaQuery.textScalerOf(context).scale(tickFontSize);
     return Container(
       decoration: BoxDecoration(
         color: cardBg,
@@ -86,7 +91,7 @@ class ClashOverviewCard extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           SizedBox(
-            height: 100,
+            height: chartHeight + tickHeight,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -94,23 +99,20 @@ class ClashOverviewCard extends StatelessWidget {
                   width: 50,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      for (final label in [
-                        _formatSpeed(maxChartSpeed),
-                        _formatSpeed(maxChartSpeed * 0.75),
-                        _formatSpeed(maxChartSpeed * 0.5),
-                        _formatSpeed(maxChartSpeed * 0.25),
-                        '0B/s',
-                      ])
-                        Expanded(
+                      for (var tick = 0; tick <= _speedTickDivisions; tick++)
+                        SizedBox(
+                          height: tickHeight,
                           child: Align(
                             alignment: Alignment.centerRight,
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                label,
+                                _formatSpeed(maxChartSpeed *
+                                    (1 - tick / _speedTickDivisions)),
                                 style: TextStyle(
-                                  fontSize: 9,
+                                  fontSize: tickFontSize,
                                   height: 1,
                                   color: textSecondary,
                                 ),
@@ -123,14 +125,16 @@ class ClashOverviewCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: CustomPaint(
-                    size: const Size(double.infinity, 100),
-                    painter: _SpeedChartPainter(
-                      downloadSpeeds: downloadSpeeds,
-                      uploadSpeeds: uploadSpeeds,
-                      gridColor: palette.border,
-                      maxSpeed: maxChartSpeed,
-                      primary: primary,
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: tickHeight / 2),
+                    child: CustomPaint(
+                      painter: _SpeedChartPainter(
+                        downloadSpeeds: downloadSpeeds,
+                        uploadSpeeds: uploadSpeeds,
+                        gridColor: palette.border,
+                        maxSpeed: maxChartSpeed,
+                        primary: primary,
+                      ),
                     ),
                   ),
                 ),
@@ -274,15 +278,14 @@ class _SpeedChartPainter extends CustomPainter {
       ..color = gridColor
       ..strokeWidth = 0.5;
 
-    for (int i = 0; i <= 4; i++) {
-      final y = size.height * i / 4;
+    for (var tick = 0; tick <= _speedTickDivisions; tick++) {
+      final y = size.height * tick / _speedTickDivisions;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
 
-    final scale = maxSpeed > 0 ? (size.height - 4) / maxSpeed : 1.0;
-    final step = size.width / (downloadSpeeds.length - 1);
-
     void drawLine(List<double> speeds, Color color) {
+      if (speeds.length < 2) return;
+      final step = size.width / (speeds.length - 1);
       final paint = Paint()
         ..color = color
         ..strokeWidth = 1.5
@@ -292,7 +295,7 @@ class _SpeedChartPainter extends CustomPainter {
       final path = Path();
       for (int i = 0; i < speeds.length; i++) {
         final x = i * step;
-        final y = size.height - (speeds[i] * scale).clamp(0, size.height - 2);
+        final y = size.height * (1 - (speeds[i] / maxSpeed).clamp(0.0, 1.0));
         if (i == 0) {
           path.moveTo(x, y);
         } else {

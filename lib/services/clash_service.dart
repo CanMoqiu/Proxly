@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../l10n/app_locale.dart';
+import 'app_platform.dart';
 import 'clash_host_validator.dart';
 import 'connection_settings_store.dart';
 import 'controller_connection_state.dart';
@@ -192,19 +194,26 @@ class ClashService {
           ? ConnectionSettingsStore.instance.runRemoteOperation(action)
           : action();
 
-  Future<void> flushDnsCache() => _remote(() async {
+  Future<void> flushDnsCache() =>
+      _flushCache('/cache/dns/flush', '当前 Clash 内核不支持清理 DNS 缓存');
+
+  Future<void> flushFakeIpCache() =>
+      _flushCache('/cache/fakeip/flush', '当前内核不支持清空 Fake IP 缓存');
+
+  Future<void> _flushCache(String path, String unsupportedMessage) =>
+      _remote(() async {
         if (identical(this, _instance)) await ensureConfigLoaded();
         if (_config == null) throw Exception(tr('未配置 Clash 地址'));
-        final uri = Uri.parse('http://${_config!.host}/cache/dns/flush');
+        final uri = Uri.parse('http://${_config!.host}$path');
         final response = await _client
             .post(uri, headers: _config!.headers)
             .timeout(const Duration(seconds: 5));
         if (response.statusCode >= 200 && response.statusCode < 300) return;
-        if (response.statusCode == 401) {
+        if (response.statusCode == 401 || response.statusCode == 403) {
           throw Exception(tr('Token 错误'));
         }
-        if (response.statusCode == 404) {
-          throw Exception(tr('当前 Clash 内核不支持清理 DNS 缓存'));
+        if (response.statusCode == 404 || response.statusCode == 405) {
+          throw Exception(tr(unsupportedMessage));
         }
         throw Exception(tr('请求失败 ${response.statusCode}'));
       });
@@ -271,18 +280,24 @@ class ClashService {
       });
 
   Future<T> _get<T>(
-      String path, T Function(Map<String, dynamic>) parser) async {
+          String path, T Function(Map<String, dynamic>) parser) =>
+      _getParsed(path, (response) => parser(jsonDecode(response.body)));
+
+  Future<T> _getParsed<T>(
+      String path, FutureOr<T> Function(http.Response) parser) async {
     await ensureConfigLoaded();
     final config = _requireControllerConfig();
     final uri = Uri.parse('http://${config.host}$path');
+    final store = ConnectionSettingsStore.instance;
+    final generation = store.deviceGeneration;
     final response = await _sendControllerRequest(
       () => _client.get(uri, headers: config.headers),
       timeout: const Duration(seconds: 5),
     );
-    if (response.statusCode == 200) {
-      return parser(jsonDecode(response.body));
-    }
-    _throwControllerResponse(response);
+    if (response.statusCode != 200) _throwControllerResponse(response);
+    final result = await parser(response);
+    if (identical(this, _instance)) store.requireDeviceGeneration(generation);
+    return result;
   }
 
   ClashConfig _requireControllerConfig() {
@@ -380,88 +395,120 @@ class ClashService {
     return detail;
   }
 
-  Future<Map<String, dynamic>> getTrafficSnapshot() async {
-    return _get('/connections', (data) {
-      final conns = data['connections'] as List? ?? [];
-      return {
-        'downloadTotal': data['downloadTotal'] ?? 0,
-        'uploadTotal': data['uploadTotal'] ?? 0,
-        'count': conns.length,
-        'connections': conns.map((c) {
-          final meta = c['metadata'] as Map<String, dynamic>? ?? {};
-          final host = (meta['host'] as String?)?.isNotEmpty == true
-              ? meta['host'] as String
-              : '${meta['destinationIP'] ?? ''}:${meta['destinationPort'] ?? ''}';
-          final network = (meta['network'] as String? ?? 'tcp').toUpperCase();
-          final chains = (c['chains'] as List? ?? []).cast<String>();
-          final chainStr = chains.length > 1
-              ? chains.reversed.join(' → ')
-              : chains.isNotEmpty
-                  ? chains.first
-                  : 'DIRECT';
-          final rule = c['rule'] as String? ?? '';
-          final rulePayload = c['rulePayload'] as String? ?? '';
-          final ruleDisplay = rule.isNotEmpty && rulePayload.isNotEmpty
-              ? '$rule: $rulePayload'
-              : rule;
-          final id = c['id'] as String? ?? '';
-          final sourceIp = meta['sourceIP'] as String? ?? '';
-          final sourcePort = (meta['sourcePort'] ?? '').toString();
-          final destinationIp = meta['destinationIP'] as String? ?? '';
-          final destinationPort = (meta['destinationPort'] ?? '').toString();
-          final remoteDestination = meta['remoteDestination'] as String? ?? '';
-          final sniffHost = meta['sniffHost'] as String? ?? '';
-          final type = meta['type'] as String? ?? '';
-          final inboundName = meta['inboundName'] as String? ?? '';
-          final inboundIp = meta['inboundIP'] as String? ?? '';
-          final inboundPort = (meta['inboundPort'] ?? '').toString();
-          final process = meta['process'] as String? ?? '';
-          final dnsMode = meta['dnsMode'] as String? ?? '';
-          final chainList = chains.isEmpty
-              ? ['DIRECT']
-              : chains.length == 1
-                  ? chains.toList()
-                  : chains.reversed.toList();
-          final providerChains = (c['providerChains'] as List? ?? [])
-              .map((e) => e?.toString() ?? '')
-              .toList();
-          final startStr = c['start'] as String? ?? '';
-          final startTime = startStr.isNotEmpty
-              ? DateTime.tryParse(startStr) ?? DateTime.now()
-              : DateTime.now();
-          final upload = c['upload'] as int? ?? 0;
-          final download = c['download'] as int? ?? 0;
-          final apiUpSpeed = c['uploadSpeed'] as int? ?? 0;
-          final apiDownSpeed = c['downloadSpeed'] as int? ?? 0;
-          return ConnectionEntry(
-            id: id,
-            sourceIp: sourceIp,
-            sourcePort: sourcePort,
-            host: host,
-            sniffHost: sniffHost,
-            destinationIp: destinationIp,
-            destinationPort: destinationPort,
-            remoteDestination: remoteDestination,
-            network: network,
-            type: type,
-            chain: chainStr,
-            chainList: chainList,
-            providerChains: providerChains,
-            rule: ruleDisplay,
-            inboundName: inboundName,
-            inboundIp: inboundIp,
-            inboundPort: inboundPort,
-            process: process,
-            dnsMode: dnsMode,
-            startTime: startTime,
-            upload: upload,
-            download: download,
-            apiUpSpeed: apiUpSpeed,
-            apiDownSpeed: apiDownSpeed,
-          );
-        }).toList(),
-      };
+  Future<Map<String, dynamic>> getTrafficSnapshot(
+      {bool includeConnections = true}) {
+    return _getParsed('/connections', (response) {
+      // Large connection lists can make a single poll miss a rendering frame.
+      if (AppPlatform.isAndroid && response.bodyBytes.length >= 64 * 1024) {
+        return compute(
+          _decodeTrafficSnapshot,
+          (
+            bytes: response.bodyBytes,
+            contentType: response.headers['content-type'],
+            includeConnections: includeConnections,
+          ),
+          debugLabel: 'Proxly connection snapshot',
+        );
+      }
+      return _parseTrafficSnapshot(jsonDecode(response.body),
+          includeConnections: includeConnections);
     });
+  }
+
+  static Map<String, dynamic> _decodeTrafficSnapshot(
+      ({Uint8List bytes, String? contentType, bool includeConnections}) data) {
+    final response = http.Response.bytes(data.bytes, 200, headers: {
+      if (data.contentType case final contentType?) 'content-type': contentType,
+    });
+    return _parseTrafficSnapshot(jsonDecode(response.body),
+        includeConnections: data.includeConnections);
+  }
+
+  static Map<String, dynamic> _parseTrafficSnapshot(
+      Map<String, dynamic> data, {required bool includeConnections}) {
+    final conns = data['connections'] as List? ?? [];
+    final totals = {
+      'downloadTotal': data['downloadTotal'] ?? 0,
+      'uploadTotal': data['uploadTotal'] ?? 0,
+      'count': conns.length,
+    };
+    if (!includeConnections) return totals;
+    return {
+      ...totals,
+      'connections': conns.map((c) {
+        final meta = c['metadata'] as Map<String, dynamic>? ?? {};
+        final host = (meta['host'] as String?)?.isNotEmpty == true
+            ? meta['host'] as String
+            : '${meta['destinationIP'] ?? ''}:${meta['destinationPort'] ?? ''}';
+        final network = (meta['network'] as String? ?? 'tcp').toUpperCase();
+        final chains = (c['chains'] as List? ?? []).cast<String>();
+        final chainStr = chains.length > 1
+            ? chains.reversed.join(' → ')
+            : chains.isNotEmpty
+                ? chains.first
+                : 'DIRECT';
+        final rule = c['rule'] as String? ?? '';
+        final rulePayload = c['rulePayload'] as String? ?? '';
+        final ruleDisplay = rule.isNotEmpty && rulePayload.isNotEmpty
+            ? '$rule: $rulePayload'
+            : rule;
+        final id = c['id'] as String? ?? '';
+        final sourceIp = meta['sourceIP'] as String? ?? '';
+        final sourcePort = (meta['sourcePort'] ?? '').toString();
+        final destinationIp = meta['destinationIP'] as String? ?? '';
+        final destinationPort = (meta['destinationPort'] ?? '').toString();
+        final remoteDestination = meta['remoteDestination'] as String? ?? '';
+        final sniffHost = meta['sniffHost'] as String? ?? '';
+        final type = meta['type'] as String? ?? '';
+        final inboundName = meta['inboundName'] as String? ?? '';
+        final inboundIp = meta['inboundIP'] as String? ?? '';
+        final inboundPort = (meta['inboundPort'] ?? '').toString();
+        final process = meta['process'] as String? ?? '';
+        final dnsMode = meta['dnsMode'] as String? ?? '';
+        final chainList = chains.isEmpty
+            ? ['DIRECT']
+            : chains.length == 1
+                ? chains.toList()
+                : chains.reversed.toList();
+        final providerChains = (c['providerChains'] as List? ?? [])
+            .map((e) => e?.toString() ?? '')
+            .toList();
+        final startStr = c['start'] as String? ?? '';
+        final startTime = startStr.isNotEmpty
+            ? DateTime.tryParse(startStr) ?? DateTime.now()
+            : DateTime.now();
+        final upload = c['upload'] as int? ?? 0;
+        final download = c['download'] as int? ?? 0;
+        final apiUpSpeed = c['uploadSpeed'] as int? ?? 0;
+        final apiDownSpeed = c['downloadSpeed'] as int? ?? 0;
+        return ConnectionEntry(
+          id: id,
+          sourceIp: sourceIp,
+          sourcePort: sourcePort,
+          host: host,
+          sniffHost: sniffHost,
+          destinationIp: destinationIp,
+          destinationPort: destinationPort,
+          remoteDestination: remoteDestination,
+          network: network,
+          type: type,
+          chain: chainStr,
+          chainList: chainList,
+          providerChains: providerChains,
+          rule: ruleDisplay,
+          inboundName: inboundName,
+          inboundIp: inboundIp,
+          inboundPort: inboundPort,
+          process: process,
+          dnsMode: dnsMode,
+          startTime: startTime,
+          upload: upload,
+          download: download,
+          apiUpSpeed: apiUpSpeed,
+          apiDownSpeed: apiDownSpeed,
+        );
+      }).toList(),
+    };
   }
 
   Future<void> closeConnection(String id) => _remote(() async {

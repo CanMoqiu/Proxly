@@ -3,6 +3,9 @@ import '../l10n/app_locale.dart';
 class ClashHostValidator {
   ClashHostValidator._();
 
+  static const defaultAddress = '192.168.1.1';
+  static const defaultPort = 9090;
+
   static String? validationError(String raw) {
     final host = hostOnly(raw);
     if (host.isEmpty) return tr('请填写 Clash 控制器地址');
@@ -27,7 +30,7 @@ class ClashHostValidator {
 
   static ClashControllerEndpoint? parseEndpoint(
     String raw, {
-    int defaultPort = 9090,
+    int defaultPort = ClashHostValidator.defaultPort,
   }) {
     final value = normalizeAddress(raw);
     if (value.isEmpty) return null;

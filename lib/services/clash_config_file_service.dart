@@ -865,9 +865,35 @@ class ClashConfigFileService {
     );
   }
 
-  static Future<void> restartOpenClash({String? password}) =>
+  static Future<void> restartOpenClash({
+    String? password,
+    bool clearRuntimeLog = false,
+  }) =>
       ConnectionSettingsStore.instance.runRemoteOperation(() async {
         final settings = await loadSettings(passwordOverride: password);
+        if (clearRuntimeLog && settings.routerTool == RouterTool.openClash) {
+          await SshService.withClient(
+            settings.host,
+            settings.password,
+            (client) async {
+              // Match OpenClash's LuCI runtime-log action on the same SSH session.
+              try {
+                await SshService.runCommandOnClient(
+                  client,
+                  r'log=/tmp/openclash.log; [ ! -L "$log" ] && '
+                  r'{ [ ! -e "$log" ] || [ -f "$log" ]; } && : > "$log"',
+                );
+              } catch (_) {
+                throw Exception(tr('清空 OpenClash 运行日志失败，未重启代理服务'));
+              }
+              await SshService.runCommandOnClient(
+                  client, settings.routerTool.restartCommand);
+            },
+            port: settings.port,
+            operationTimeout: const Duration(seconds: 30),
+          );
+          return;
+        }
         await SshService.execute(
           settings.host,
           settings.password,

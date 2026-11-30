@@ -16,16 +16,36 @@ import 'pages/main_shell.dart' show MainShell;
 import 'pages/setup_wizard_page.dart';
 
 void main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  final binding = WidgetsFlutterBinding.ensureInitialized();
+  final preferences = _startupPreferences();
   await TabletLayout.updateOrientations(
-    WidgetsBinding.instance.platformDispatcher.views.first,
+    binding.platformDispatcher.views.first,
   );
-  runApp(const AppStartup());
+  final prefs = await preferences;
+  runApp(AppStartup(
+    themeMode: AppTheme.modeFromPreference(prefs?.get('theme_mode')),
+    showFloatingBall: prefs?.get('show_floating_ball') == true,
+  ));
+}
+
+Future<SharedPreferences?> _startupPreferences() async {
+  try {
+    return await SharedPreferences.getInstance();
+  } catch (_) {
+    return null;
+  }
 }
 
 class ProxlyApp extends StatefulWidget {
   final bool showSetupWizard;
-  const ProxlyApp({super.key, this.showSetupWizard = false});
+  final ThemeMode? initialThemeMode;
+  final bool initialFloatingBall;
+  const ProxlyApp({
+    super.key,
+    this.showSetupWizard = false,
+    this.initialThemeMode,
+    this.initialFloatingBall = false,
+  });
 
   // Shared state lets child pages read the theme without local copies.
   static ThemeMode activeThemeMode = ThemeMode.system;
@@ -58,15 +78,18 @@ class ProxlyApp extends StatefulWidget {
 }
 
 class _ProxlyAppState extends State<ProxlyApp> with WidgetsBindingObserver {
-  ThemeMode _themeMode = ThemeMode.system;
-  bool _showBall = false;
+  late ThemeMode _themeMode;
+  late bool _showBall;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     AppLocaleController.instance.addListener(_handleLanguageChanged);
-    _loadPrefs();
+    _themeMode = widget.initialThemeMode ?? ThemeMode.system;
+    ProxlyApp.activeThemeMode = _themeMode;
+    _showBall = widget.initialFloatingBall;
+    if (widget.initialThemeMode == null) unawaited(_loadPrefs());
   }
 
   void _handleLanguageChanged() {
@@ -96,12 +119,7 @@ class _ProxlyAppState extends State<ProxlyApp> with WidgetsBindingObserver {
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
-    final modeStr = prefs.getString('theme_mode') ?? 'system';
-    final mode = modeStr == 'light'
-        ? ThemeMode.light
-        : modeStr == 'dark'
-            ? ThemeMode.dark
-            : ThemeMode.system;
+    final mode = AppTheme.modeFromPreference(prefs.get('theme_mode'));
     ProxlyApp.activeThemeMode = mode;
     setState(() {
       _showBall = prefs.getBool('show_floating_ball') ?? false;

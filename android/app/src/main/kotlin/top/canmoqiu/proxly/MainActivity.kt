@@ -9,18 +9,27 @@ import io.flutter.plugin.common.MethodChannel
 import kotlin.system.exitProcess
 
 class MainActivity : FlutterActivity() {
+    private var appChannel: MethodChannel? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "proxly/app")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "restartApp" -> {
-                        restartApp()
-                        result.success(null)
-                    }
-                    else -> result.notImplemented()
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "proxly/app")
+        appChannel = channel
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "restartApp" -> {
+                    restartApp()
+                    result.success(null)
                 }
+                else -> result.notImplemented()
             }
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        appChannel?.setMethodCallHandler(null)
+        appChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private fun restartApp() {

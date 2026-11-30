@@ -306,8 +306,9 @@ const _english = <String, String>{
   '当前配置': 'Current configuration',
   '正在检查当前配置...': 'Checking the active configuration...',
   '运行操作': 'Runtime actions',
-  '长按卡片拖动排序，关闭开关隐藏卡片':
-      'Long-press a card to reorder; turn its switch off to hide it',
+  '长按卡片拖动排序': 'Touch and hold a card to reorder it',
+  '可添加功能': 'Available to add',
+  '添加': 'Add',
   '无法确认当前配置；若修改了运行配置，请稍后手动重启 OpenClash':
       'Could not identify the active configuration. Restart OpenClash manually if you changed it.',
   'Clash 状态': 'Clash status',
@@ -315,7 +316,6 @@ const _english = <String, String>{
   'Clash 操作': 'Clash actions',
   '快捷设置': 'Quick settings',
   '自定义首页': 'Customize dashboard',
-  '拖动手柄排序，关闭开关隐藏卡片': 'Drag to reorder; turn off a switch to hide a card',
   '拖动排序': 'Drag to reorder',
   '恢复默认': 'Reset layout',
   '卡片已隐藏，点击下方自定义首页以恢复。':
@@ -337,8 +337,8 @@ const _english = <String, String>{
   '覆盖已有配置？': 'Overwrite existing configuration?',
   '覆盖': 'Overwrite',
   '版本': 'Version',
-  '前往 GitHub 发布页下载 IPA，自签后手动安装。':
-      'Download the IPA from GitHub Releases, then sign and install it manually.',
+  '已保存到「文件」中的 Proxly/Downloads。请用自签工具安装。':
+      'Saved to Proxly/Downloads in Files. Use your signing tool to install it.',
   '正式版': 'Release',
   '测试版': 'Test build',
   '版本信息读取失败，重试': 'Could not load version information. Retry',
@@ -373,6 +373,49 @@ const _english = <String, String>{
   'Clash 控制中心': 'Clash Control Center',
   'Clash 配置文件': 'Clash configuration files',
   'DNS 缓存已清理': 'DNS cache cleared',
+  'Fake IP 缓存已清空': 'Fake IP cache cleared',
+  '清空 Fake IP 缓存': 'Clear Fake IP cache',
+  '清空 Fake IP 缓存？': 'Clear the Fake IP cache?',
+  '清空后，内核会在下一次 DNS 查询时重新建立 Fake IP 映射。':
+      'The core will rebuild Fake IP mappings as new DNS queries arrive.',
+  '清空 Fake IP 缓存超时，请检查控制器连接':
+      'Clearing the Fake IP cache timed out. Check the controller connection.',
+  '当前内核不支持清空 Fake IP 缓存':
+      'This core does not support clearing the Fake IP cache.',
+  '重启代理服务？': 'Restart the proxy service?',
+  '重启期间，代理连接会短暂中断。':
+      'Proxy connections will briefly disconnect during the restart.',
+  '本次会先清空 OpenClash 运行日志。': 'The OpenClash runtime log will be cleared first.',
+  '将使用当前设备已保存的 SSH 密码。': 'The saved SSH password for this device will be used.',
+  '输入的密码会保存在 Proxly 的设备设置中。':
+      'The password you enter will be saved in Proxly’s device settings.',
+  '路由器 SSH 密码': 'Router SSH password',
+  '请填写路由器 SSH 密码': 'Enter the router SSH password',
+  '无法保存这台设备的 SSH 密码，请重试':
+      'Could not save the SSH password for this device. Try again.',
+  '显示密码': 'Show password',
+  '隐藏密码': 'Hide password',
+  '正在保存路由器密码': 'Saving the router password',
+  '清空 OpenClash 运行日志失败，未重启代理服务':
+      'Could not clear the OpenClash runtime log. The proxy service was not restarted.',
+  '控制器连接与内核信息': 'Controller connection and core details',
+  '订阅用量与剩余配额': 'Subscription usage and remaining quota',
+  '活动连接、累计流量与实时速率': 'Active connections, total traffic, and live speeds',
+  '处理缓存、连接与代理服务': 'Manage caches, connections, and the proxy service',
+  '查看、切换和编辑 YAML 配置': 'View, switch, and edit YAML configurations',
+  '调整代理模式与常用选项': 'Adjust the proxy mode and common options',
+  'Proxly 是一款 Android 和 iOS 软路由代理管理客户端。'
+          '支持切换多台设备、查看流量与连接，以及管理 OpenClash、Nikki 的 YAML 配置。':
+      'Proxly is a router proxy management client for Android and iOS. '
+          'Switch devices, monitor traffic and connections, and manage YAML configurations for OpenClash and Nikki.',
+  '查看功能、兼容要求与上手指南': 'Explore features, requirements, and setup',
+  '查看各版本的改动与安装包': 'See release notes and downloads',
+  '了解 IPA 下载、安装与续签': 'Learn how to download, install, and renew the IPA',
+  '查看已知问题或提交反馈': 'Browse known issues or report a problem',
+  '浏览代码与贡献指南': 'Browse the source code and contribution guide',
+  '查看内置 Web 面板的上游项目': 'Visit the project behind the bundled web panel',
+  'Proxly 是独立项目，与 Clash、OpenClash、Mihomo、Nikki 和 Zashboard 无官方关联。':
+      'Proxly is independent of Clash, OpenClash, Mihomo, Nikki, and Zashboard.',
   'DNS模式': 'DNS mode',
   'GitHub API 返回格式异常': 'GitHub API returned an unexpected response',
   'GitHub API 请求频率超限，请稍后再试':
@@ -490,8 +533,6 @@ const _english = <String, String>{
   '检查连接': 'Check connection',
   '检查失败，重试': 'Check failed. Retry',
   '检查中…': 'Checking…',
-  '将使用设置页保存的 SSH 密码执行重启。如需更换密码，请到设置页修改。':
-      'The restart uses the SSH password saved in Settings. Change it in Settings if needed.',
   '解压后未找到 index.html，发布包格式有误':
       'index.html was not found after extraction. The release package is invalid',
   '仅首尾': 'First and last only',
@@ -588,7 +629,8 @@ const _english = <String, String>{
   '保存 SSH 密码失败，请重试': 'Could not save the SSH password. Please retry.',
   '操作失败，请重试': 'Operation failed. Please retry.',
   '取消下载': 'Cancel download',
-  '前往发布页': 'Open release page',
+  '下载 IPA': 'Download IPA',
+  '下载完成': 'Download complete',
   '取消': 'Cancel',
   '稍后': 'Later',
   '去开启': 'Open settings',
@@ -630,9 +672,9 @@ const _english = <String, String>{
   '编码': 'Encoding',
   '尚未读取': 'Not loaded yet',
   '设置': 'Settings',
-  '设置页未保存 SSH 密码，本次输入后会同步保存到设置页。':
-      'No SSH password is saved in Settings. This password will also be saved there.',
   '设置已保存': 'Settings saved',
+  '已临时切换代理后端，下次冷启动或后台满 5 分钟返回后将重新识别':
+      'Proxy backend switched temporarily. Detection resumes on the next cold start or after 5 minutes in the background.',
   '深色': 'Dark',
   '时间 旧→新': 'Time: oldest first',
   '时间 新→旧': 'Time: newest first',
@@ -670,6 +712,7 @@ const _english = <String, String>{
   '下载': 'Download',
   '下载内容 SHA256 校验失败': 'Downloaded file failed SHA256 verification',
   '下载内容不是有效 APK': 'Downloaded file is not a valid APK',
+  '下载内容不是有效 IPA': 'Downloaded file is not a valid IPA',
   '下载速度': 'Download speed',
   '显示控制台按钮': 'Show Console button',
   '显示主题悬浮球': 'Show floating theme button',
@@ -792,7 +835,7 @@ const _english = <String, String>{
   'OpenClash 设置保存失败': 'Failed to save OpenClash settings',
   '重新读取后设置未生效': 'The setting did not take effect after verification',
   'Mihomo 未能连续通过健康检查': 'Mihomo did not pass consecutive health checks',
-  'APK 文件超过 250 MB 限制': 'The APK exceeds the 250 MB limit',
+  '安装包超过 250 MB 限制': 'The package exceeds the 250 MB limit',
   '检测到 Mihomo 进程发生变化': 'The Mihomo process changed during the operation',
   '实际状态可能不完整，请检查 OpenClash':
       'The actual state may be incomplete; check OpenClash',

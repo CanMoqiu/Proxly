@@ -2,6 +2,7 @@ import '../app_popup.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app_route_observer.dart';
 import '../../l10n/app_locale.dart';
@@ -11,6 +12,7 @@ import '../../services/clash_service.dart';
 import '../../services/connection_settings_store.dart';
 import '../../services/openclash_quick_settings_service.dart';
 import '../../services/openclash_restart_coordinator.dart';
+import '../../services/optional_settings_visibility.dart';
 import '../../services/router_tool.dart';
 import '../../services/ssh_service.dart';
 import '../../services/ssh_host_trust_service.dart';
@@ -62,6 +64,8 @@ class DashboardControls extends StatefulWidget {
   State<DashboardControls> createState() => _DashboardControlsState();
 }
 
+enum _DashboardCache { dns, fakeIp }
+
 class _DashboardControlsState extends State<DashboardControls>
     with
         WidgetsBindingObserver,
@@ -92,7 +96,7 @@ class _DashboardControlsState extends State<DashboardControls>
   bool _configReadFailed = false;
   int _connectionEpoch = 0;
   bool _switchingConfig = false;
-  bool _flushingDns = false;
+  _DashboardCache? _flushingCache;
   bool _closingConnections = false;
   late OpenClashRestartPhase _lastRestartPhase;
   String? _configMessage;
@@ -156,7 +160,7 @@ class _DashboardControlsState extends State<DashboardControls>
   bool get _operationBusy =>
       _switchingConfig ||
       _restartCoordinator.isBusy ||
-      _flushingDns ||
+      _flushingCache != null ||
       _closingConnections ||
       _applyingQuickSetting != null;
 
@@ -679,21 +683,38 @@ class _DashboardControlsState extends State<DashboardControls>
 
   Future<void> _restartOpenClash() async {
     if (_operationBusy) return;
-    final password = await _requestRestartPassword();
-    if (password == null || !mounted) return;
+    final store = ConnectionSettingsStore.instance;
+    final generation = store.deviceGeneration;
+    final clearRuntimeLog = (store.activeDevice?.routerTool ?? _routerTool) ==
+            RouterTool.openClash &&
+        OptionalSettingsVisibility.read(await SharedPreferences.getInstance());
+    if (!mounted || generation != store.deviceGeneration || _operationBusy) {
+      return;
+    }
+    final password =
+        await _requestRestartPassword(clearRuntimeLog: clearRuntimeLog);
+    if (password == null ||
+        !mounted ||
+        _operationBusy ||
+        generation != store.deviceGeneration) {
+      return;
+    }
 
     final result = _restartCoordinator.canRetry
-        ? await _restartCoordinator.retryLast(password: password)
+        ? await _restartCoordinator.retryLast(
+            password: password, clearRuntimeLog: clearRuntimeLog)
         : await _restartCoordinator.restart(
             password: password,
             reason: OpenClashRestartReason.manual,
+            clearRuntimeLog: clearRuntimeLog,
           );
     if (!mounted) return;
     _showRestartResult(result);
     unawaited(_refreshPage(silent: true));
   }
 
-  Future<String?> _requestRestartPassword() async {
+  Future<String?> _requestRestartPassword(
+      {required bool clearRuntimeLog}) async {
     final routerIp = await ClashConfigFileService.routerHost();
     if (routerIp.isEmpty) {
       _showSnack('请先在设置页填写控制器地址', success: false);
@@ -704,8 +725,11 @@ class _DashboardControlsState extends State<DashboardControls>
     FocusManager.instance.primaryFocus?.unfocus();
     return AppPopup.dialog<String>(
       context: context,
-      builder: (_) =>
-          _SshPasswordDialog(routerIp: routerIp, savedPassword: savedPassword),
+      builder: (_) => _SshPasswordDialog(
+        routerIp: routerIp,
+        savedPassword: savedPassword,
+        clearRuntimeLog: clearRuntimeLog,
+      ),
     );
   }
 
@@ -721,26 +745,51 @@ class _DashboardControlsState extends State<DashboardControls>
     );
   }
 
-  Future<void> _flushDnsCache() async {
+  Future<void> _flushCache(_DashboardCache cache) async {
     if (_operationBusy) return;
+    final store = ConnectionSettingsStore.instance;
+    final generation = store.deviceGeneration;
+    final service = ClashService.instance;
+    final (title, action, message, success, timeout, flush) = switch (cache) {
+      _DashboardCache.dns => (
+          '清理 DNS 缓存？',
+          '清理 DNS 缓存',
+          '将清理 Clash 内核的 DNS 解析缓存。确定继续？',
+          'DNS 缓存已清理',
+          '清理 DNS 缓存超时，请检查控制器连接',
+          service.flushDnsCache,
+        ),
+      _DashboardCache.fakeIp => (
+          '清空 Fake IP 缓存？',
+          '清空 Fake IP 缓存',
+          '清空后，内核会在下一次 DNS 查询时重新建立 Fake IP 映射。',
+          'Fake IP 缓存已清空',
+          '清空 Fake IP 缓存超时，请检查控制器连接',
+          service.flushFakeIpCache,
+        ),
+    };
     final confirmed = await _confirmMaintenanceAction(
-      title: '清理 DNS 缓存？',
-      confirmText: '清理 DNS 缓存',
-      message: '将清理 Clash 内核的 DNS 解析缓存。确定继续？',
+      title: title,
+      confirmText: action,
+      message: message,
     );
-    if (!confirmed || !mounted || _operationBusy) return;
-    setState(() => _flushingDns = true);
+    if (!confirmed ||
+        !mounted ||
+        _operationBusy ||
+        generation != store.deviceGeneration) {
+      return;
+    }
+    setState(() => _flushingCache = cache);
     try {
-      await ClashService.instance.loadConfig();
-      await ClashService.instance.flushDnsCache();
-      _showSnack('DNS 缓存已清理', success: true);
+      await flush();
+      _showSnack(success, success: true);
     } on TimeoutException {
-      _showSnack('清理 DNS 缓存超时，请检查控制器连接', success: false);
+      _showSnack(timeout, success: false);
     } catch (error) {
       _showSnack('清理失败：${_exceptionMessage(error)}', success: false);
     } finally {
       if (mounted) {
-        setState(() => _flushingDns = false);
+        setState(() => _flushingCache = null);
         unawaited(_refreshPage(silent: true));
       }
     }
@@ -1016,7 +1065,7 @@ class _DashboardControlsState extends State<DashboardControls>
     if (_restartCoordinator.isBusy) return _restartStatusLabel;
     if (_applyingQuickSetting != null) return '正在应用设置...';
     if (_switchingConfig) return '处理中';
-    if (_flushingDns) return '清理中';
+    if (_flushingCache != null) return '清理中';
     if (_closingConnections) return '关闭中';
     return '正在读取...';
   }
@@ -1098,17 +1147,19 @@ class _DashboardControlsState extends State<DashboardControls>
                 _restartStatusLabel,
                 _routerTool,
                 _operationBusy,
-                _flushingDns,
+                _flushingCache,
                 _closingConnections
               ),
               () => ClashOperationsCard(
                     restartLabel: _restartStatusLabel,
                     canRestart: _routerTool.supportsSshManagement,
                     busy: _operationBusy,
-                    flushingDns: _flushingDns,
+                    flushingDns: _flushingCache == _DashboardCache.dns,
+                    flushingFakeIp: _flushingCache == _DashboardCache.fakeIp,
                     closingConnections: _closingConnections,
                     onRestart: _restartOpenClash,
-                    onFlushDns: _flushDnsCache,
+                    onFlushDns: () => _flushCache(_DashboardCache.dns),
+                    onFlushFakeIp: () => _flushCache(_DashboardCache.fakeIp),
                     onCloseConnections: _closeAllConnections,
                   )),
           quickSettings: _quickCard.resolve(
@@ -1162,10 +1213,12 @@ class DashboardControlCards {
 class _SshPasswordDialog extends StatefulWidget {
   final String routerIp;
   final String savedPassword;
+  final bool clearRuntimeLog;
 
   const _SshPasswordDialog({
     required this.routerIp,
     required this.savedPassword,
+    required this.clearRuntimeLog,
   });
 
   @override
@@ -1193,7 +1246,7 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
     if (_saving) return;
     final password = _controller.text;
     if (password.isEmpty) {
-      setState(() => _error = '请输入密码');
+      setState(() => _error = '请填写路由器 SSH 密码');
       return;
     }
     setState(() {
@@ -1214,7 +1267,7 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = '保存 SSH 密码失败，请重试';
+          _error = '无法保存这台设备的 SSH 密码，请重试';
         });
       }
     }
@@ -1225,30 +1278,32 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
     return PopScope(
         canPop: !_saving,
         child: AppDialog(
-          title: Text(tr('确认重启代理服务')),
+          title: Text(tr('重启代理服务？')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
             children: [
               Text(
-                'root@${widget.routerIp}',
+                '@${widget.routerIp}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-              const SizedBox(height: 14),
+              Text(tr('重启期间，代理连接会短暂中断。')),
+              if (widget.clearRuntimeLog) Text(tr('本次会先清空 OpenClash 运行日志。')),
               if (_hasSavedPassword)
-                Text(tr('将使用设置页保存的 SSH 密码执行重启。如需更换密码，请到设置页修改。'))
+                Text(tr('将使用当前设备已保存的 SSH 密码。'))
               else ...[
-                Text(tr('设置页未保存 SSH 密码，本次输入后会同步保存到设置页。')),
-                const SizedBox(height: 10),
+                Text(tr('输入的密码会保存在 Proxly 的设备设置中。')),
                 TextField(
                   controller: _controller,
                   autofocus: true,
                   obscureText: _obscure,
                   onSubmitted: (_) => _confirm(),
                   decoration: InputDecoration(
-                    labelText: tr('SSH 密码'),
+                    labelText: tr('路由器 SSH 密码'),
                     errorText: _error == null ? null : tr(_error!),
                     suffixIcon: IconButton(
+                      tooltip: tr(_obscure ? '显示密码' : '隐藏密码'),
                       onPressed: () => setState(() => _obscure = !_obscure),
                       icon: Icon(
                         _obscure
@@ -1269,15 +1324,16 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
             FilledButton(
               onPressed: _saving ? null : _confirm,
               child: _saving
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 16,
                       height: 16,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
                         color: Colors.white,
+                        semanticsLabel: tr('正在保存路由器密码'),
                       ),
                     )
-                  : Text(tr('确认重启')),
+                  : Text(tr('立即重启')),
             ),
           ],
         ));

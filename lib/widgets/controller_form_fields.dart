@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
+import '../services/clash_host_validator.dart';
+import '../services/connection_settings_store.dart';
 import '../services/router_tool.dart';
 import '../theme/app_theme.dart';
 import 'adaptive_ui.dart';
@@ -44,6 +46,8 @@ class ControllerFormFields extends StatefulWidget {
     this.addressError = false,
     this.editedFields = const {},
     this.backendEdited = false,
+    this.fillControllerDefaultsOnBlur = false,
+    this.fillSshPortDefaultOnBlur = false,
     this.onChanged,
   });
 
@@ -54,6 +58,8 @@ class ControllerFormFields extends StatefulWidget {
   final bool enabled, addressError;
   final Set<TextEditingController> editedFields;
   final bool backendEdited;
+  final bool fillControllerDefaultsOnBlur;
+  final bool fillSshPortDefaultOnBlur;
   final ValueChanged<String>? onChanged;
 
   @override
@@ -67,6 +73,7 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
   @override
   Widget build(BuildContext context) {
     final backend = widget.backend;
+    final sshPortHint = ConnectionSettings.defaultSshPort.toString();
     return Column(
       children: [
         _field('名称', widget.name, '可选', 'controller_name_field'),
@@ -96,17 +103,26 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
             _field(
               '控制器地址',
               widget.address,
-              '192.168.1.1',
+              ClashHostValidator.defaultAddress,
               'controller_address_field',
               focusNode: widget.addressFocus,
+              defaultOnBlur: widget.fillControllerDefaultsOnBlur
+                  ? () => ClashHostValidator.defaultAddress
+                  : null,
               keyboardType: TextInputType.url,
               error: widget.addressError,
             ),
             _field(
               '控制器端口',
               widget.port,
-              '9090',
+              ClashHostValidator.defaultPort.toString(),
               'controller_port_field',
+              defaultOnBlur: widget.fillControllerDefaultsOnBlur
+                  ? () =>
+                      ClashHostValidator.parseEndpoint(widget.address.text)
+                          ?.portText ??
+                      ClashHostValidator.defaultPort.toString()
+                  : null,
               keyboardType: TextInputType.number,
             ),
             _field(
@@ -120,8 +136,10 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
             _field(
               'SSH 端口',
               widget.sshPort,
-              '22',
+              sshPortHint,
               'ssh_port_field',
+              defaultOnBlur:
+                  widget.fillSshPortDefaultOnBlur ? () => sshPortHint : null,
               keyboardType: TextInputType.number,
             ),
             _field(
@@ -145,6 +163,7 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
     String fieldKey, {
     TextInputType? keyboardType,
     FocusNode? focusNode,
+    String Function()? defaultOnBlur,
     bool error = false,
     bool obscure = false,
     VoidCallback? onToggle,
@@ -171,6 +190,12 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
         if (focused) {
           controller.selection =
               TextSelection.collapsed(offset: controller.text.length);
+        } else if (defaultOnBlur != null &&
+            widget.enabled &&
+            controller.text.trim().isEmpty) {
+          final value = defaultOnBlur();
+          controller.text = value;
+          widget.onChanged?.call(value);
         }
       },
       child: TextField(

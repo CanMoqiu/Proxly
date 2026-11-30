@@ -43,6 +43,7 @@ typedef OpenClashDelay = Future<void> Function(Duration duration);
 class OpenClashRestartCoordinator extends ChangeNotifier {
   OpenClashRestartCoordinator({
     OpenClashRestartCommand? restartCommand,
+    OpenClashRestartCommand? restartWithLogCleanup,
     OpenClashHealthProbe? healthProbe,
     OpenClashDelay? delay,
     this.initialWait = const Duration(seconds: 3),
@@ -54,12 +55,17 @@ class OpenClashRestartCoordinator extends ChangeNotifier {
   })  : _restartCommand = restartCommand ??
             ((password) =>
                 ClashConfigFileService.restartOpenClash(password: password)),
+        _restartWithLogCleanup = restartWithLogCleanup ??
+            restartCommand ??
+            ((password) => ClashConfigFileService.restartOpenClash(
+                password: password, clearRuntimeLog: true)),
         _healthProbe = healthProbe ?? _defaultHealthProbe,
         _delay = delay ?? ((duration) => Future<void>.delayed(duration));
 
   static final instance = OpenClashRestartCoordinator();
 
   final OpenClashRestartCommand _restartCommand;
+  final OpenClashRestartCommand _restartWithLogCleanup;
   final OpenClashHealthProbe _healthProbe;
   final OpenClashDelay _delay;
   final Duration initialWait;
@@ -98,6 +104,7 @@ class OpenClashRestartCoordinator extends ChangeNotifier {
     Future<void> Function()? verify,
     OpenClashRestartReason reason = OpenClashRestartReason.manual,
     bool retryPersistence = true,
+    bool clearRuntimeLog = false,
   }) {
     final current = _inFlight;
     if (current != null) return current;
@@ -107,12 +114,16 @@ class OpenClashRestartCoordinator extends ChangeNotifier {
       verify: verify,
       reason: reason,
       retryPersistence: retryPersistence,
+      clearRuntimeLog: clearRuntimeLog,
       connectionRevision: ConnectionSettingsStore.instance.revision,
     );
     return _start(request);
   }
 
-  Future<OpenClashRestartResult> retryLast({String? password}) {
+  Future<OpenClashRestartResult> retryLast({
+    String? password,
+    bool? clearRuntimeLog,
+  }) {
     final current = _inFlight;
     if (current != null) return current;
     final request = _retryRequest;
@@ -125,7 +136,7 @@ class OpenClashRestartCoordinator extends ChangeNotifier {
         ),
       );
     }
-    return _start(request.withPassword(password));
+    return _start(request.withPassword(password, clearRuntimeLog));
   }
 
   Future<OpenClashRestartResult> _start(_RestartRequest request) {
@@ -173,7 +184,9 @@ class OpenClashRestartCoordinator extends ChangeNotifier {
 
       _setPhase(OpenClashRestartPhase.restarting);
       checkTarget();
-      await _restartCommand(request.password);
+      final restart =
+          request.clearRuntimeLog ? _restartWithLogCleanup : _restartCommand;
+      await restart(request.password);
 
       _setPhase(OpenClashRestartPhase.waitingForOnline);
       await _delay(initialWait);
@@ -280,6 +293,7 @@ class _RestartRequest {
   final OpenClashRestartReason reason;
   final bool changesAlreadyPersisted;
   final bool retryPersistence;
+  final bool clearRuntimeLog;
   final int connectionRevision;
 
   const _RestartRequest({
@@ -289,6 +303,7 @@ class _RestartRequest {
     required this.reason,
     this.changesAlreadyPersisted = false,
     this.retryPersistence = true,
+    this.clearRuntimeLog = false,
     required this.connectionRevision,
   });
 
@@ -300,11 +315,12 @@ class _RestartRequest {
       reason: reason,
       changesAlreadyPersisted: true,
       retryPersistence: retryPersistence,
+      clearRuntimeLog: clearRuntimeLog,
       connectionRevision: connectionRevision,
     );
   }
 
-  _RestartRequest withPassword(String? value) {
+  _RestartRequest withPassword(String? value, bool? clearLog) {
     return _RestartRequest(
       password: value ?? password,
       beforeRestart: beforeRestart,
@@ -312,6 +328,7 @@ class _RestartRequest {
       reason: reason,
       changesAlreadyPersisted: changesAlreadyPersisted,
       retryPersistence: retryPersistence,
+      clearRuntimeLog: clearLog ?? clearRuntimeLog,
       connectionRevision: connectionRevision,
     );
   }
@@ -324,6 +341,7 @@ class _RestartRequest {
       reason: reason,
       changesAlreadyPersisted: changesAlreadyPersisted,
       retryPersistence: retryPersistence,
+      clearRuntimeLog: clearRuntimeLog,
       connectionRevision: connectionRevision,
     );
   }

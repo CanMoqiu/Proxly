@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:proxly/app_navigator.dart';
 import 'package:proxly/services/connection_settings_store.dart';
 import 'package:proxly/services/optional_settings_visibility.dart';
 import 'package:proxly/services/router_detection_service.dart';
 import 'package:proxly/services/router_tool.dart';
+import 'package:proxly/services/ssh_host_trust_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxly/l10n/app_locale.dart';
 import 'package:proxly/pages/setup_wizard_page.dart';
@@ -61,11 +64,29 @@ void main() {
         lessThanOrEqualTo(tester.getRect(backendValue).left));
     final address = find.byKey(const ValueKey('controller_address_field'));
     final port = find.byKey(const ValueKey('controller_port_field'));
+    final sshPort = find.byKey(const ValueKey('ssh_port_field'));
     final sshSecret = find.byKey(const ValueKey('ssh_secret_field'));
-    await tester.enterText(address, 'router.local');
+    String value(Finder field) => tester.widget<TextField>(field).controller!.text;
+    expect(value(address), isEmpty);
+    expect(value(port), isEmpty);
+    await tester.tap(address);
+    await tester.pump();
+    expect(value(address), isEmpty);
+    await tester.tap(port);
+    await tester.pumpAndSettle();
+    expect(value(address), '192.168.1.1');
+    expect(value(port), isEmpty);
+    await tester.tap(address);
+    await tester.pumpAndSettle();
+    expect(value(port), '9090');
+    await tester.enterText(address, 'router.local:9098');
     await tester.enterText(port, '9095');
     await tester.ensureVisible(sshSecret);
     await tester.enterText(sshSecret, 'test-only-password');
+    await tester.ensureVisible(sshPort);
+    await tester.tap(sshPort);
+    await tester.pumpAndSettle();
+    expect(value(sshPort), isEmpty);
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('Preferences'), findsOneWidget);
@@ -74,6 +95,7 @@ void main() {
         lessThan(tester.getTopLeft(find.text('Connections page display')).dy));
     await tester.tap(find.text('Back'));
     await tester.pumpAndSettle();
+    expect(value(sshPort), '22');
     await tester.ensureVisible(selector);
     await tester.tap(selector);
     await tester.pumpAndSettle();
@@ -162,14 +184,28 @@ void main() {
       addTearDown(() => tester.binding.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null));
       await AppLocaleController.instance.load();
-      final detector = _Detection(() async {
+      final trust = SshHostTrustService.forTesting();
+      addTearDown(trust.dispose);
+      final fingerprint =
+          Uint8List.fromList(utf8.encode('SHA256:initialRouter'));
+      late final _Detection detector;
+      detector = _Detection(() async {
         if (choice == null) throw StateError('offline');
+        if (choice == RouterTool.nikki) {
+          expect(detector.lastSshDeviceId, isNotNull);
+          expect(
+            await trust.verify('192.168.1.42', 2222, 'ssh-ed25519', fingerprint,
+                deviceId: detector.lastSshDeviceId),
+            isTrue,
+          );
+        }
         return RouterDetectionResult(
             tool: choice, core: ProxyCore.mihomo, version: 'test');
       });
       await tester.pumpWidget(AppLocaleScope(
           controller: AppLocaleController.instance,
           child: MaterialApp(
+              navigatorKey: rootNavigatorKey,
               theme: AppTheme.light(),
               home: SetupWizardPage(detectionService: detector))));
       await tester.tap(find.text('Get started'));
@@ -177,12 +213,10 @@ void main() {
       final controllerPort =
           find.byKey(const ValueKey('controller_port_field'));
       final sshPort = find.byKey(const ValueKey('ssh_port_field'));
-      for (final (field, hint) in [(controllerPort, '9090'), (sshPort, '22')]) {
-        final input = tester.widget<TextField>(field);
-        expect(input.controller!.text, isEmpty);
-        expect(find.descendant(of: field, matching: find.text(hint)),
-            findsNothing);
-      }
+      expect(tester.widget<TextField>(controllerPort).controller!.text, isEmpty);
+      expect(tester.widget<TextField>(sshPort).controller!.text, isEmpty);
+      expect(find.descendant(of: sshPort, matching: find.text('22')),
+          findsNothing);
       await tester.enterText(
         find.byKey(const ValueKey('controller_address_field')),
         '192.168.1.42',
@@ -222,6 +256,12 @@ void main() {
         }
       }
       await tester.tap(find.text('Continue'));
+      if (choice == RouterTool.nikki) {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.text('Verify SSH device identity'), findsOneWidget);
+        await tester.tap(find.text('Trust and continue'));
+      }
       await tester.pumpAndSettle();
       expect(find.text('Connections page display'), findsNothing);
       await tester.tap(find.text('Finish setup'));
@@ -242,6 +282,14 @@ void main() {
           choice == RouterTool.nikki ? 'Home Lab' : '192.168.1.42:9090');
       expect(store.activeDevice?.toolConfirmed, isTrue);
       expect(store.activeDevice?.selectionPending, isFalse);
+      expect(saved.deviceId, detector.lastSshDeviceId);
+      if (choice == RouterTool.nikki) {
+        final verified =
+            trust.verify('192.168.1.42', 2222, 'ssh-ed25519', fingerprint);
+        await tester.pump();
+        expect(find.text('Verify SSH device identity'), findsNothing);
+        expect(await verified, isTrue);
+      }
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 4));
       expect(tester.takeException(), isNull);
@@ -320,7 +368,12 @@ void main() {
     ]) {
       final field = find.byKey(ValueKey(key));
       final label = find.descendant(of: field, matching: find.text(title));
-      final hint = find.descendant(of: field, matching: find.text(placeholder));
+      final hint = find.descendant(
+        of: field,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Text && widget.data == placeholder,
+        ),
+      );
       await tester.ensureVisible(field);
       await tester.pumpAndSettle();
       final restingLabelY =
@@ -329,6 +382,7 @@ void main() {
 
       await tester.tap(field);
       await tester.pump();
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
       final hintOpacity =
           find.ancestor(of: hint, matching: find.byType(Opacity)).first;
       await tester.pump(const Duration(milliseconds: 100));
@@ -351,8 +405,9 @@ void main() {
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
       expect(hint, findsNothing);
-      expect(tester.getTopLeft(label).dy - tester.getTopLeft(field).dy,
-          closeTo(restingLabelY, .1));
+      expect(tester.widget<TextField>(field).controller!.text, placeholder);
+      expect(tester.getRect(label).center.dy,
+          closeTo(tester.getTopLeft(field).dy, 2));
     }
   });
 
@@ -630,15 +685,17 @@ void main() {
 class _Detection extends RouterDetectionService {
   _Detection(this.result);
   final Future<RouterDetectionResult> Function() result;
-  String? lastHost, lastPassword;
+  String? lastHost, lastPassword, lastSshDeviceId;
   int? lastPort;
   @override
   Future<RouterDetectionResult> detect(
       {required String host,
       required String token,
       required String sshPassword,
-      required int sshPort}) {
+      required int sshPort,
+      String? sshDeviceId}) {
     lastHost = host;
+    lastSshDeviceId = sshDeviceId;
     lastPassword = sshPassword;
     lastPort = sshPort;
     return result();

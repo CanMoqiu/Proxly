@@ -9,6 +9,7 @@ import 'package:proxly/theme/app_theme.dart';
 import 'package:proxly/widgets/dashboard/dashboard_card_list.dart';
 import 'package:proxly/widgets/dashboard/dashboard_card_titles.dart';
 import 'package:proxly/widgets/dashboard/clash_overview_card.dart';
+import 'package:proxly/widgets/dashboard/clash_status_card.dart';
 import 'package:proxly/widgets/dashboard/quick_settings_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -134,6 +135,14 @@ void main() {
     }
     await toggleEditing(tester);
     await scrollToTop(tester);
+    final hideStatus = find.byKey(const ValueKey('visible_status'));
+    final badge =
+        find.descendant(of: hideStatus, matching: find.byType(CircleAvatar));
+    final statusBounds = tester.getRect(find.byType(ClashStatusCard));
+    final badgeBounds = tester.getRect(badge);
+    expect(badgeBounds.right, closeTo(statusBounds.right - 2, 0.1));
+    expect(badgeBounds.center.dy, closeTo(statusBounds.top + 2, 0.1));
+    expect(tester.getSize(hideStatus).shortestSide, greaterThanOrEqualTo(48));
     final haptics = <String>[];
     tester.binding.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -168,8 +177,40 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
     expect(list.layout.order.first, DashboardCardId.traffic);
-    await tester.tap(find.byKey(const ValueKey('visible_status')));
+    await tester.tap(hideStatus);
     await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('visible_traffic')));
+    await tester.pump();
+    final addStatus = find.byKey(const ValueKey('add_status'));
+    final addTraffic = find.byKey(const ValueKey('add_traffic'));
+    expect(tester.getTopLeft(addStatus).dy,
+        lessThan(tester.getTopLeft(addTraffic).dy));
+    final addButton =
+        find.descendant(of: addTraffic, matching: find.byType(IconButton));
+    expect(
+        find.descendant(
+            of: addButton, matching: find.byIcon(Icons.add_rounded)),
+        findsOneWidget);
+    await tester.ensureVisible(addTraffic);
+    final addTitle = find.descendant(
+        of: addTraffic,
+        matching: find.text(dashboardCardTitle(DashboardCardId.traffic)));
+    final trafficIcon = find.byKey(const ValueKey('add_card_icon_traffic'));
+    expect(tester.getCenter(addButton).dx,
+        lessThan(tester.getCenter(trafficIcon).dx));
+    expect(tester.getCenter(trafficIcon).dx,
+        lessThan(tester.getCenter(addTitle).dx));
+    await tester.tap(trafficIcon);
+    await tester.tapAt(tester.getCenter(addTitle));
+    final addBounds = tester.getRect(addTraffic);
+    await tester.tapAt(Offset(addBounds.right - 8, addBounds.center.dy));
+    await tester.pump();
+    expect(addTraffic, findsOneWidget);
+    await tester.tap(addButton);
+    await tester.pumpAndSettle();
+    expect(addTraffic, findsNothing);
+    expect(trafficIcon, findsNothing);
+    expect(find.byKey(const ValueKey('dashboard_traffic')), findsOneWidget);
     await toggleEditing(tester);
     expect(find.byKey(const ValueKey('dashboard_status')), findsNothing);
     await tester.pumpWidget(const SizedBox());
@@ -198,10 +239,39 @@ void main() {
     });
     await pumpHome(tester, language: 'en', scale: 1.3);
     expect(find.textContaining('Cards are hidden'), findsOneWidget);
+    void expectNoPressAnimation(Finder button) {
+      final style = tester.widget<TextButton>(button).style!;
+      expect(style.splashFactory, NoSplash.splashFactory);
+      expect(style.overlayColor!.resolve({WidgetState.pressed}),
+          Colors.transparent);
+    }
+
+    final editorButton = find.byKey(const ValueKey('home_customize_button'));
+    expectNoPressAnimation(editorButton);
     await toggleEditing(tester);
     await tester.pumpAndSettle();
     await scrollToTop(tester);
-    expect(find.byKey(const ValueKey('visible_status')), findsOneWidget);
+    expect(find.text('Available to add'), findsOneWidget);
+    expect(find.byKey(const ValueKey('add_status')), findsOneWidget);
+    const icons = {
+      DashboardCardId.status: Icons.sensors_rounded,
+      DashboardCardId.traffic: Icons.data_usage_rounded,
+      DashboardCardId.operations: Icons.build_outlined,
+    };
+    for (final entry in icons.entries) {
+      final icon = find.byKey(ValueKey('add_card_icon_${entry.key.name}'));
+      expect(tester.widget<Icon>(icon).icon, entry.value);
+    }
+    final overviewIcon = find.byKey(const ValueKey('add_card_icon_overview'));
+    expect(tester.widget<CustomPaint>(overviewIcon).painter, isNotNull);
+    expect(find.text('View, switch, and edit YAML configurations'),
+        findsOneWidget);
+    expect(
+        find.text('Adjust the proxy mode and common options'), findsOneWidget);
+    expectNoPressAnimation(editorButton);
+    expectNoPressAnimation(find.ancestor(
+        of: find.text('Reset layout'),
+        matching: find.byWidgetPredicate((widget) => widget is TextButton)));
     await tester.scrollUntilVisible(find.text('Reset layout'), 350,
         scrollable: find.byType(Scrollable).first);
     await tester.tap(find.text('Reset layout'));
@@ -267,7 +337,7 @@ void main() {
     final position =
         tester.state<ScrollableState>(find.byType(Scrollable).first).position;
     expect(position.extentAfter, closeTo(0, 0.5));
-    final instructions = find.text(tr('长按卡片拖动排序，关闭开关隐藏卡片'));
+    final instructions = find.text(tr('长按卡片拖动排序'));
     expect(
         tester.getTopLeft(instructions).dy,
         greaterThan(tester
@@ -303,7 +373,9 @@ void main() {
     final beforeMove = tester.getTopLeft(feedback);
     await gesture.moveBy(const Offset(20, 35));
     await tester.pump();
-    expect(tester.getTopLeft(feedback) - beforeMove, const Offset(20, 35));
+    final movement = tester.getTopLeft(feedback) - beforeMove;
+    expect(movement.dx, closeTo(20, 0.01));
+    expect(movement.dy, closeTo(35, 0.01));
     await tester.pump(const Duration(milliseconds: 500));
     expect(position.pixels, offsetBeforeDrag);
     final viewport = tester.getRect(find.byType(Scrollable));
@@ -441,7 +513,13 @@ void main() {
     final chart = find.byWidgetPredicate((w) =>
         w is CustomPaint &&
         w.painter.runtimeType.toString() == '_SpeedChartPainter');
-    expect(tester.getSize(chart).height, 100);
+    final plot = tester.getRect(chart);
+    expect(plot.height, 100);
+    final ticks = ['1.0KB/s', '768B/s', '512B/s', '256B/s', '0B/s'];
+    for (final (index, tick) in ticks.indexed) {
+      expect(tester.getCenter(find.text(tick)).dy,
+          closeTo(plot.top + plot.height * index / 4, .01));
+    }
     for (final label in ['60s', '30s', '0s', '↓ 1.0KB/s', '↑ 512B/s']) {
       expect(find.text(label), findsOneWidget);
     }
