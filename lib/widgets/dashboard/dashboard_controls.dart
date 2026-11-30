@@ -1285,7 +1285,7 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
             spacing: 8,
             children: [
               Text(
-                '${tr('目标设备')} · ${widget.routerIp}',
+                '@${widget.routerIp}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               Text(tr('重启期间，代理连接会短暂中断。')),
@@ -1319,7 +1319,7 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
           actions: [
             TextButton(
               onPressed: _saving ? null : () => AppPopup.close(context),
-              child: Text(tr('暂不重启')),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: _saving ? null : _confirm,

@@ -11,33 +11,29 @@ import 'package:proxly/l10n/app_locale.dart';
 
 void main() {
   testWidgets(
-      'Android keeps the splash visible until the window finishes entering',
+      'Android shows no custom splash and opens the first page when ready',
       (tester) async {
     const channel = MethodChannel('proxly/app');
     final messenger = tester.binding.defaultBinaryMessenger;
-    final windowEntered = Completer<void>();
-    var requests = 0;
+    final startup = Completer<bool>();
     messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'waitForWindowEnter');
-      requests++;
-      await windowEntered.future;
-      return null;
+      fail('Unexpected startup method ${call.method}');
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
     await tester.pumpWidget(AppStartup(
-      initialize: () async => true,
+      initialize: () => startup.future,
       cacheMaintenance: StartupCacheMaintenance(
         cleanupApk: () async {},
         cleanupPanel: () async {},
       ),
     ));
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(requests, 1);
-    expect(find.text('Proxly'), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.byType(SetupWizardPage), findsNothing);
 
-    windowEntered.complete();
+    startup.complete(true);
+    await tester.pump();
     await tester.pump();
     expect(find.byType(SetupWizardPage), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());

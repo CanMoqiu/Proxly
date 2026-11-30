@@ -383,7 +383,6 @@ const _english = <String, String>{
   '当前内核不支持清空 Fake IP 缓存':
       'This core does not support clearing the Fake IP cache.',
   '重启代理服务？': 'Restart the proxy service?',
-  '目标设备': 'Target device',
   '重启期间，代理连接会短暂中断。':
       'Proxy connections will briefly disconnect during the restart.',
   '本次会先清空 OpenClash 运行日志。': 'The OpenClash runtime log will be cleared first.',
@@ -396,7 +395,6 @@ const _english = <String, String>{
       'Could not save the SSH password for this device. Try again.',
   '显示密码': 'Show password',
   '隐藏密码': 'Hide password',
-  '暂不重启': 'Not now',
   '正在保存路由器密码': 'Saving the router password',
   '清空 OpenClash 运行日志失败，未重启代理服务':
       'Could not clear the OpenClash runtime log. The proxy service was not restarted.',

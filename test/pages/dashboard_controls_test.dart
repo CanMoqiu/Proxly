@@ -549,7 +549,7 @@ void main() {
     await tester.tap(restart);
     await tester.pumpAndSettle();
     expect(find.text('Restart the proxy service?'), findsOneWidget);
-    expect(find.text('Target device · router.local'), findsOneWidget);
+    expect(find.text('@router.local'), findsOneWidget);
     expect(
         find.text(
             'Proxy connections will briefly disconnect during the restart.'),
@@ -564,7 +564,7 @@ void main() {
     await tester.tap(find.text('Restart now'));
     await tester.pumpAndSettle();
     expect(find.text('Enter the router SSH password'), findsOneWidget);
-    await tester.tap(find.text('Not now'));
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(find.text('Restart the proxy service?'), findsNothing);
   });

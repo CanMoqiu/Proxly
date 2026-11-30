@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../l10n/app_locale.dart';
 import '../main.dart';
@@ -33,27 +32,7 @@ class AppStartup extends StatefulWidget {
 
 class _AppStartupState extends State<AppStartup> {
   late Future<bool> _startup = (widget.initialize ?? _initialize)();
-  late bool _windowEntered;
   bool _cleanupScheduled = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _windowEntered = !AppPlatform.isAndroid;
-    if (!_windowEntered) unawaited(_waitForWindowEnter());
-  }
-
-  Future<void> _waitForWindowEnter() async {
-    try {
-      await const MethodChannel('proxly/app')
-          .invokeMethod<void>('waitForWindowEnter');
-    } on MissingPluginException {
-      // An embedding without the launch bridge can show its ready UI directly.
-    } on PlatformException {
-      // A failed native handoff must not block entry to the app.
-    }
-    if (mounted) setState(() => _windowEntered = true);
-  }
 
   Future<bool> _initialize() async {
     await AppLocaleController.instance.load();
@@ -67,7 +46,7 @@ class _AppStartupState extends State<AppStartup> {
   Widget build(BuildContext context) => FutureBuilder<bool>(
         future: _startup,
         builder: (context, snapshot) {
-          if (snapshot.hasData && _windowEntered) {
+          if (snapshot.hasData) {
             if (!_cleanupScheduled) {
               _cleanupScheduled = true;
               WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -93,8 +72,7 @@ class _AppStartupState extends State<AppStartup> {
                 child: Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
-                    child: _windowEntered &&
-                            snapshot.connectionState == ConnectionState.done &&
+                    child: snapshot.connectionState == ConnectionState.done &&
                             snapshot.hasError
                         ? Column(
                             mainAxisSize: MainAxisSize.min,
@@ -116,7 +94,9 @@ class _AppStartupState extends State<AppStartup> {
                               ),
                             ],
                           )
-                        : const _StartupMark(),
+                        : AppPlatform.isAndroid
+                            ? const SizedBox.shrink()
+                            : const _StartupMark(),
                   ),
                 ),
               ),
