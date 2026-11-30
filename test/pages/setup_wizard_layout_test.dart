@@ -64,6 +64,7 @@ void main() {
         lessThanOrEqualTo(tester.getRect(backendValue).left));
     final address = find.byKey(const ValueKey('controller_address_field'));
     final port = find.byKey(const ValueKey('controller_port_field'));
+    final sshPort = find.byKey(const ValueKey('ssh_port_field'));
     final sshSecret = find.byKey(const ValueKey('ssh_secret_field'));
     String value(Finder field) => tester.widget<TextField>(field).controller!.text;
     expect(value(address), isEmpty);
@@ -82,6 +83,10 @@ void main() {
     await tester.enterText(port, '9095');
     await tester.ensureVisible(sshSecret);
     await tester.enterText(sshSecret, 'test-only-password');
+    await tester.ensureVisible(sshPort);
+    await tester.tap(sshPort);
+    await tester.pumpAndSettle();
+    expect(value(sshPort), isEmpty);
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('Preferences'), findsOneWidget);
@@ -90,6 +95,7 @@ void main() {
         lessThan(tester.getTopLeft(find.text('Connections page display')).dy));
     await tester.tap(find.text('Back'));
     await tester.pumpAndSettle();
+    expect(value(sshPort), '22');
     await tester.ensureVisible(selector);
     await tester.tap(selector);
     await tester.pumpAndSettle();
@@ -376,6 +382,7 @@ void main() {
 
       await tester.tap(field);
       await tester.pump();
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
       final hintOpacity =
           find.ancestor(of: hint, matching: find.byType(Opacity)).first;
       await tester.pump(const Duration(milliseconds: 100));
@@ -398,14 +405,9 @@ void main() {
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
       expect(hint, findsNothing);
-      if (key == 'ssh_port_field') {
-        expect(tester.getTopLeft(label).dy - tester.getTopLeft(field).dy,
-            closeTo(restingLabelY, .1));
-      } else {
-        expect(tester.widget<TextField>(field).controller!.text, placeholder);
-        expect(tester.getRect(label).center.dy,
-            closeTo(tester.getTopLeft(field).dy, 2));
-      }
+      expect(tester.widget<TextField>(field).controller!.text, placeholder);
+      expect(tester.getRect(label).center.dy,
+          closeTo(tester.getTopLeft(field).dy, 2));
     }
   });
 

@@ -16,7 +16,7 @@ class ConnectionSettings {
     required this.host,
     required this.token,
     required this.sshPassword,
-    this.sshPort = 22,
+    this.sshPort = defaultSshPort,
     this.routerTool = RouterTool.openClash,
     this.core = ProxyCore.unknown,
   });
@@ -29,9 +29,11 @@ class ConnectionSettings {
   final RouterTool routerTool;
   final ProxyCore core;
 
+  static const defaultSshPort = 22;
+
   static int? parseSshPort(String value) {
     final text = value.trim();
-    if (text.isEmpty) return 22;
+    if (text.isEmpty) return defaultSshPort;
     if (!RegExp(r'^[0-9]+$').hasMatch(text)) return null;
     final port = int.tryParse(text);
     return port != null && port >= 1 && port <= 65535 ? port : null;

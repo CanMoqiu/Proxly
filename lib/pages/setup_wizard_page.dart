@@ -49,11 +49,17 @@ class _SetupWizardPageState extends State<SetupWizardPage>
   String? _routerToolInput;
   bool _manualRouterTool = false;
 
+  // Applying a port default on blur does not change the effective connection.
   String get _detectionInput => [
         _hostController.text,
-        _controllerPort.text,
+        _controllerPort.text.trim().isEmpty
+            ? (ClashHostValidator.parseEndpoint(_hostController.text)?.port ??
+                    ClashHostValidator.defaultPort)
+                .toString()
+            : _controllerPort.text,
         _tokenController.text,
-        _sshPortController.text,
+        ConnectionSettings.parseSshPort(_sshPortController.text)?.toString() ??
+            _sshPortController.text,
         _sshPasswordController.text
       ].join("\u0000");
   bool _saving = false;
@@ -180,7 +186,8 @@ class _SetupWizardPageState extends State<SetupWizardPage>
       _hostFocusNode.requestFocus();
       return;
     }
-    if (ConnectionSettings.parseSshPort(_sshPortController.text) == null) {
+    final sshPort = ConnectionSettings.parseSshPort(_sshPortController.text);
+    if (sshPort == null) {
       _setTestResult('SSH 端口必须为 1–65535 之间的整数', success: false);
       return;
     }
@@ -201,9 +208,7 @@ class _SetupWizardPageState extends State<SetupWizardPage>
               token: _tokenController.text.trim(),
               sshPassword: _sshPasswordController.text,
               sshDeviceId: _initialDeviceId,
-              sshPort:
-                  ConnectionSettings.parseSshPort(_sshPortController.text) ??
-                      22);
+              sshPort: sshPort);
     } catch (_) {
       // Unidentified or unreachable controllers use the generic adapter.
     } finally {
@@ -223,7 +228,8 @@ class _SetupWizardPageState extends State<SetupWizardPage>
 
   Future<void> _testConnection() async {
     if (_testing || _recognizing) return;
-    if (ConnectionSettings.parseSshPort(_sshPortController.text) == null) {
+    final sshPort = ConnectionSettings.parseSshPort(_sshPortController.text);
+    if (sshPort == null) {
       _setTestResult('SSH 端口必须为 1–65535 之间的整数', success: false);
       return;
     }
@@ -244,8 +250,7 @@ class _SetupWizardPageState extends State<SetupWizardPage>
           host: endpoint.address,
           token: _tokenController.text.trim(),
           sshPassword: '',
-          sshPort:
-              ConnectionSettings.parseSshPort(_sshPortController.text) ?? 22);
+          sshPort: sshPort);
       if (!mounted || input != _detectionInput) return;
       _setTestResult('连接正常', success: true);
     } catch (error) {
@@ -708,6 +713,7 @@ class _ConfigPage extends StatelessWidget {
                                   addressFocus: hostFocusNode,
                                   addressError: showHostRequiredError,
                                   fillControllerDefaultsOnBlur: true,
+                                  fillSshPortDefaultOnBlur: true,
                                 ),
                                 const SizedBox(height: 16),
                                 OutlinedButton(

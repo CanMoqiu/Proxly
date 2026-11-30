@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
 import '../services/clash_host_validator.dart';
+import '../services/connection_settings_store.dart';
 import '../services/router_tool.dart';
 import '../theme/app_theme.dart';
 import 'adaptive_ui.dart';
@@ -46,6 +47,7 @@ class ControllerFormFields extends StatefulWidget {
     this.editedFields = const {},
     this.backendEdited = false,
     this.fillControllerDefaultsOnBlur = false,
+    this.fillSshPortDefaultOnBlur = false,
     this.onChanged,
   });
 
@@ -57,6 +59,7 @@ class ControllerFormFields extends StatefulWidget {
   final Set<TextEditingController> editedFields;
   final bool backendEdited;
   final bool fillControllerDefaultsOnBlur;
+  final bool fillSshPortDefaultOnBlur;
   final ValueChanged<String>? onChanged;
 
   @override
@@ -70,6 +73,7 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
   @override
   Widget build(BuildContext context) {
     final backend = widget.backend;
+    final sshPortHint = ConnectionSettings.defaultSshPort.toString();
     return Column(
       children: [
         _field('名称', widget.name, '可选', 'controller_name_field'),
@@ -132,8 +136,10 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
             _field(
               'SSH 端口',
               widget.sshPort,
-              '22',
+              sshPortHint,
               'ssh_port_field',
+              defaultOnBlur:
+                  widget.fillSshPortDefaultOnBlur ? () => sshPortHint : null,
               keyboardType: TextInputType.number,
             ),
             _field(
