@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
 import '../main.dart';
+import '../services/app_platform.dart';
 import '../services/app_secure_storage.dart';
 import '../services/clash_service.dart';
 import '../services/connection_settings_store.dart';
@@ -10,9 +13,18 @@ import '../theme/app_theme.dart';
 
 /// Keep a retryable UI alive if iOS temporarily denies access to the Keychain.
 class AppStartup extends StatefulWidget {
-  const AppStartup({super.key, this.initialize});
+  const AppStartup({
+    super.key,
+    this.initialize,
+    this.cacheMaintenance,
+    this.themeMode = ThemeMode.system,
+    this.showFloatingBall = false,
+  });
 
   final Future<bool> Function()? initialize;
+  final StartupCacheMaintenance? cacheMaintenance;
+  final ThemeMode themeMode;
+  final bool showFloatingBall;
 
   @override
   State<AppStartup> createState() => _AppStartupState();
@@ -20,13 +32,13 @@ class AppStartup extends StatefulWidget {
 
 class _AppStartupState extends State<AppStartup> {
   late Future<bool> _startup = (widget.initialize ?? _initialize)();
+  bool _cleanupScheduled = false;
 
   Future<bool> _initialize() async {
     await AppLocaleController.instance.load();
     final store = ConnectionSettingsStore.instance;
     await store.initializeProfiles();
     await ClashService.instance.loadConfig();
-    await StartupCacheMaintenance.run();
     return store.activeDevice == null;
   }
 
@@ -35,12 +47,26 @@ class _AppStartupState extends State<AppStartup> {
         future: _startup,
         builder: (context, snapshot) {
           if (snapshot.hasData) {
-            return ProxlyApp(showSetupWizard: snapshot.data!);
+            if (!_cleanupScheduled) {
+              _cleanupScheduled = true;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                final maintenance =
+                    widget.cacheMaintenance ?? StartupCacheMaintenance.instance;
+                unawaited(maintenance.cleanFiles());
+              });
+            }
+            return ProxlyApp(
+              showSetupWizard: snapshot.data!,
+              initialThemeMode: widget.themeMode,
+              initialFloatingBall: widget.showFloatingBall,
+            );
           }
           return MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: AppTheme.light(),
             darkTheme: AppTheme.dark(),
+            themeMode: widget.themeMode,
             home: Scaffold(
               body: SafeArea(
                 child: Center(
@@ -68,7 +94,9 @@ class _AppStartupState extends State<AppStartup> {
                               ),
                             ],
                           )
-                        : const CircularProgressIndicator(),
+                        : AppPlatform.isAndroid
+                            ? const SizedBox.shrink()
+                            : const _StartupMark(),
                   ),
                 ),
               ),
@@ -76,4 +104,43 @@ class _AppStartupState extends State<AppStartup> {
           );
         },
       );
+}
+
+class _StartupMark extends StatelessWidget {
+  const _StartupMark();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final mark = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(22),
+          child: Image.asset('assets/app_icon.png',
+              width: 96,
+              height: 96,
+              cacheWidth: 288,
+              excludeFromSemantics: true),
+        ),
+        const SizedBox(height: 16),
+        Text('Proxly',
+            style: theme.textTheme.headlineSmall
+                ?.copyWith(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 16),
+        const SizedBox.square(
+          dimension: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      ],
+    );
+    if (MediaQuery.disableAnimationsOf(context)) return mark;
+    return TweenAnimationBuilder<double>(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      tween: Tween(begin: .94, end: 1),
+      child: mark,
+      builder: (_, scale, child) => Transform.scale(scale: scale, child: child),
+    );
+  }
 }

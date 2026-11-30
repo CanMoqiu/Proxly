@@ -339,7 +339,7 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
       TextEditingController(text: _initialEndpoint?.portText);
   final _token = TextEditingController();
   late final _port = TextEditingController(
-    text: (widget.device?.sshPort ?? 22).toString(),
+    text: widget.device?.sshPort.toString(),
   );
   final _password = TextEditingController();
   RouterTool? _backendChoice;
@@ -544,6 +544,8 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
                       backend: _backendChoice ?? widget.device?.routerTool,
                       onChooseBackend: _chooseBackend,
                       enabled: _ready,
+                      fillControllerDefaultsOnBlur: widget.device == null,
+                      fillSshPortDefaultOnBlur: widget.device == null,
                       onChanged: _edited,
                     ),
                     const SizedBox(height: 12),

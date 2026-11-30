@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../widgets/app_popup.dart';
 import '../l10n/app_locale.dart';
 import 'package:flutter/material.dart';
@@ -25,9 +27,9 @@ class AboutPage extends StatefulWidget {
 
 class _AboutPageState extends State<AboutPage> {
   static const _appName = 'Proxly';
-  static const _description = 'Proxly 是一款用于管理软路由代理工具的监控面板，'
-      '让你在手机上实时掌握代理状态、流量用量与连接详情，无需打开浏览器。';
-  static const _githubRepo = 'CanMoqiu/proxly';
+  static const _description = 'Proxly 是一款 Android 和 iOS 软路由代理管理客户端。'
+      '支持切换多台设备、查看流量与连接，以及管理 OpenClash、Nikki 的 YAML 配置。';
+  static const _githubRepo = 'CanMoqiu/Proxly';
   static const _mitLicenseEnglish = '''Copyright (c) 2026 CanMoqiu
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -52,6 +54,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           : defaultTargetPlatform.name;
   String get _displayVersion => displayAppVersion(_version);
   _UpdateState _updateState = _UpdateState.idle;
+  Timer? _updateStatusTimer;
   UpdateInfo? _latestInfo;
   bool? _automaticCheckEnabled;
   bool _changingAutomaticCheck = false;
@@ -79,6 +82,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
   @override
   void dispose() {
+    _updateStatusTimer?.cancel();
     UpdateService.instance.availableUpdate
         .removeListener(_handleAvailableUpdate);
     super.dispose();
@@ -170,14 +174,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
   Future<void> _checkUpdate() async {
     if (_updateState == _UpdateState.checking) return;
+    _updateStatusTimer?.cancel();
     setState(() => _updateState = _UpdateState.checking);
     try {
       final info = await UpdateService.instance.checkForUpdate(silent: false);
       if (!mounted) return;
       if (info == null) {
         setState(() => _updateState = _UpdateState.upToDate);
-        Future.delayed(const Duration(seconds: 3), () {
-          if (mounted) setState(() => _updateState = _UpdateState.idle);
+        _updateStatusTimer = Timer(const Duration(seconds: 3), () {
+          if (mounted && _updateState == _UpdateState.upToDate) {
+            setState(() => _updateState = _UpdateState.idle);
+          }
         });
       } else {
         setState(() {
@@ -196,7 +203,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
   }
 
-  Future<void> _openUrl(String url) async {
+  Future<void> _openUrl(String url, String description) async {
     final confirmed = await AppPopup.dialog<bool>(
       context: context,
       builder: (context) => AppDialog(
@@ -205,7 +212,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(tr('将在浏览器中打开以下链接：')),
+            Text(tr(description)),
             const SizedBox(height: 12),
             SelectableText(url),
           ],
@@ -266,7 +273,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         return pill(
           borderColor: blue,
           onTap: _checkUpdate,
-          child: AdaptiveSingleLineText(tr('检测版本'),
+          child: AdaptiveSingleLineText(tr('检查更新'),
               style: TextStyle(fontSize: 13, color: blue)),
         );
       case _UpdateState.checking:
@@ -345,6 +352,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     final textColor = palette.textPrimary;
     final hintColor = palette.textSecondary;
     final dividerColor = palette.border;
+    final iosGuide =
+        showChineseLicense ? 'ios-selfsign.zh-CN.md' : 'ios-selfsign.en.md';
+    final featureGuide =
+        showChineseLicense ? '#readme' : '/blob/main/README.en.md';
+
+    Widget externalLink({
+      required IconData icon,
+      required String title,
+      required String description,
+      required String url,
+      String? attribution,
+      bool isLast = false,
+    }) =>
+        _LinkRow(
+          icon: icon,
+          title: title,
+          subtitle: attribution ?? url.replaceFirst('https://', ''),
+          textColor: textColor,
+          hintColor: hintColor,
+          dividerColor: dividerColor,
+          onTap: () => _openUrl(url, description),
+          isLast: isLast,
+        );
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -499,58 +529,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
               ),
               child: Column(
                 children: [
-                  _LinkRow(
+                  externalLink(
                     icon: Icons.menu_book_outlined,
-                    title: tr('功能介绍'),
-                    textColor: textColor,
-                    hintColor: hintColor,
-                    dividerColor: dividerColor,
-                    onTap: () => _openUrl(
-                      'https://github.com/$_githubRepo#readme',
-                    ),
-                    isLast: false,
+                    title: '功能介绍',
+                    description: '查看功能、兼容要求与上手指南',
+                    url: 'https://github.com/$_githubRepo$featureGuide',
                   ),
-                  _LinkRow(
+                  externalLink(
                     icon: Icons.history_rounded,
-                    title: tr('更新日志'),
-                    textColor: textColor,
-                    hintColor: hintColor,
-                    dividerColor: dividerColor,
-                    onTap: () => _openUrl(
-                      'https://github.com/$_githubRepo/releases',
-                    ),
-                    isLast: false,
+                    title: '更新日志',
+                    description: '查看各版本的改动与安装包',
+                    url: 'https://github.com/$_githubRepo/releases',
                   ),
                   if (AppPlatform.isIOS)
-                    _LinkRow(
+                    externalLink(
                       icon: Icons.install_mobile_rounded,
-                      title: tr('iOS 安装与更新'),
-                      textColor: textColor,
-                      hintColor: hintColor,
-                      dividerColor: dividerColor,
-                      onTap: () => _openUrl(
-                        'https://github.com/$_githubRepo/blob/main/docs/ios-selfsign.zh-CN.md',
-                      ),
-                      isLast: false,
+                      title: 'iOS 安装与更新',
+                      description: '了解 IPA 下载、安装与续签',
+                      url:
+                          'https://github.com/$_githubRepo/blob/main/docs/$iosGuide',
                     ),
-                  _LinkRow(
+                  externalLink(
                     icon: Icons.bug_report_outlined,
-                    title: tr('问题反馈'),
-                    textColor: textColor,
-                    hintColor: hintColor,
-                    dividerColor: dividerColor,
-                    onTap: () => _openUrl(
-                      'https://github.com/$_githubRepo/issues',
-                    ),
-                    isLast: false,
+                    title: '问题反馈',
+                    description: '查看已知问题或提交反馈',
+                    url: 'https://github.com/$_githubRepo/issues',
                   ),
-                  _LinkRow(
+                  externalLink(
                     icon: Icons.code_rounded,
-                    title: tr('项目源码'),
-                    textColor: textColor,
-                    hintColor: hintColor,
-                    dividerColor: dividerColor,
-                    onTap: () => _openUrl('https://github.com/$_githubRepo'),
+                    title: '项目源码',
+                    description: '浏览代码与贡献指南',
+                    url: 'https://github.com/$_githubRepo',
                     isLast: true,
                   ),
                 ],
@@ -639,16 +648,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
             ),
             child: Column(
               children: [
-                _LinkRow(
+                externalLink(
                   icon: Icons.dashboard_outlined,
                   title: 'Zashboard',
-                  subtitle: 'Zephyruso · MIT',
-                  textColor: textColor,
-                  hintColor: hintColor,
-                  dividerColor: dividerColor,
-                  onTap: () =>
-                      _openUrl('https://github.com/Zephyruso/zashboard'),
-                  isLast: false,
+                  attribution: 'Zephyruso · MIT',
+                  description: '查看内置 Web 面板的上游项目',
+                  url: 'https://github.com/Zephyruso/zashboard',
                 ),
                 _LinkRow(
                   icon: Icons.article_outlined,
@@ -666,7 +671,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
           Center(
             child: Text(
-              tr('Proxly 与 Clash / OpenClash / Mihomo 项目无官方关联'),
+              tr('Proxly 是独立项目，与 Clash、OpenClash、Mihomo、Nikki 和 Zashboard 无官方关联。'),
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 11, color: hintColor),
             ),
