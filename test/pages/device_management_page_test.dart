@@ -118,9 +118,25 @@ void main() {
     expect(find.widgetWithIcon(IconButton, Icons.arrow_back), findsOneWidget);
     Finder field(String key) =>
         find.descendant(of: editor, matching: find.byKey(ValueKey(key)));
+    final address = field('controller_address_field');
+    final port = field('controller_port_field');
+    String value(Finder field) => tester.widget<TextField>(field).controller!.text;
+    expect(value(address), isEmpty);
+    expect(value(port), isEmpty);
+    await tester.tap(address);
+    await tester.pump();
+    expect(value(address), isEmpty);
+    await tester.tap(port);
+    await tester.pumpAndSettle();
+    expect(value(address), '192.168.1.1');
+    expect(value(port), isEmpty);
+    await tester.enterText(address, 'router.local:9095');
+    await tester.enterText(port, '');
+    expect(value(port), isEmpty);
     await tester.enterText(field('controller_name_field'), 'Office');
-    await tester.enterText(field('controller_address_field'), 'router.local');
-    await tester.enterText(field('controller_port_field'), '9090');
+    await tester.pumpAndSettle();
+    expect(value(address), 'router.local:9095');
+    expect(value(port), '9095');
     final secret = field('controller_secret_field');
     await tester.ensureVisible(secret);
     await tester.enterText(secret, 'office-token');
@@ -180,6 +196,7 @@ void main() {
     expect(find.byType(AppDialog), findsNothing);
     final current = store.activeDevice!;
     expect(current.name, 'Office');
+    expect(current.host, 'router.local:9095');
     expect(find.text('Switched to Office'), findsOneWidget);
     final controllerName = find.descendant(
       of: card,

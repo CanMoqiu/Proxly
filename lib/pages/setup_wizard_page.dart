@@ -707,6 +707,7 @@ class _ConfigPage extends StatelessWidget {
                                       recognizing ? null : onChooseBackend,
                                   addressFocus: hostFocusNode,
                                   addressError: showHostRequiredError,
+                                  fillControllerDefaultsOnBlur: true,
                                 ),
                                 const SizedBox(height: 16),
                                 OutlinedButton(

@@ -544,6 +544,7 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
                       backend: _backendChoice ?? widget.device?.routerTool,
                       onChooseBackend: _chooseBackend,
                       enabled: _ready,
+                      fillControllerDefaultsOnBlur: widget.device == null,
                       onChanged: _edited,
                     ),
                     const SizedBox(height: 12),

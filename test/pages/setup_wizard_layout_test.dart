@@ -65,7 +65,20 @@ void main() {
     final address = find.byKey(const ValueKey('controller_address_field'));
     final port = find.byKey(const ValueKey('controller_port_field'));
     final sshSecret = find.byKey(const ValueKey('ssh_secret_field'));
-    await tester.enterText(address, 'router.local');
+    String value(Finder field) => tester.widget<TextField>(field).controller!.text;
+    expect(value(address), isEmpty);
+    expect(value(port), isEmpty);
+    await tester.tap(address);
+    await tester.pump();
+    expect(value(address), isEmpty);
+    await tester.tap(port);
+    await tester.pumpAndSettle();
+    expect(value(address), '192.168.1.1');
+    expect(value(port), isEmpty);
+    await tester.tap(address);
+    await tester.pumpAndSettle();
+    expect(value(port), '9090');
+    await tester.enterText(address, 'router.local:9098');
     await tester.enterText(port, '9095');
     await tester.ensureVisible(sshSecret);
     await tester.enterText(sshSecret, 'test-only-password');
@@ -194,12 +207,10 @@ void main() {
       final controllerPort =
           find.byKey(const ValueKey('controller_port_field'));
       final sshPort = find.byKey(const ValueKey('ssh_port_field'));
-      for (final (field, hint) in [(controllerPort, '9090'), (sshPort, '22')]) {
-        final input = tester.widget<TextField>(field);
-        expect(input.controller!.text, isEmpty);
-        expect(find.descendant(of: field, matching: find.text(hint)),
-            findsNothing);
-      }
+      expect(tester.widget<TextField>(controllerPort).controller!.text, isEmpty);
+      expect(tester.widget<TextField>(sshPort).controller!.text, isEmpty);
+      expect(find.descendant(of: sshPort, matching: find.text('22')),
+          findsNothing);
       await tester.enterText(
         find.byKey(const ValueKey('controller_address_field')),
         '192.168.1.42',
@@ -351,7 +362,12 @@ void main() {
     ]) {
       final field = find.byKey(ValueKey(key));
       final label = find.descendant(of: field, matching: find.text(title));
-      final hint = find.descendant(of: field, matching: find.text(placeholder));
+      final hint = find.descendant(
+        of: field,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Text && widget.data == placeholder,
+        ),
+      );
       await tester.ensureVisible(field);
       await tester.pumpAndSettle();
       final restingLabelY =
@@ -382,8 +398,14 @@ void main() {
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
       expect(hint, findsNothing);
-      expect(tester.getTopLeft(label).dy - tester.getTopLeft(field).dy,
-          closeTo(restingLabelY, .1));
+      if (key == 'ssh_port_field') {
+        expect(tester.getTopLeft(label).dy - tester.getTopLeft(field).dy,
+            closeTo(restingLabelY, .1));
+      } else {
+        expect(tester.widget<TextField>(field).controller!.text, placeholder);
+        expect(tester.getRect(label).center.dy,
+            closeTo(tester.getTopLeft(field).dy, 2));
+      }
     }
   });
 

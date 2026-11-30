@@ -99,11 +99,11 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
             _field(
               '控制器地址',
               widget.address,
-              '192.168.1.1',
+              ClashHostValidator.defaultAddress,
               'controller_address_field',
               focusNode: widget.addressFocus,
               defaultOnBlur: widget.fillControllerDefaultsOnBlur
-                  ? () => '192.168.1.1'
+                  ? () => ClashHostValidator.defaultAddress
                   : null,
               keyboardType: TextInputType.url,
               error: widget.addressError,
@@ -111,13 +111,13 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
             _field(
               '控制器端口',
               widget.port,
-              '9090',
+              ClashHostValidator.defaultPort.toString(),
               'controller_port_field',
               defaultOnBlur: widget.fillControllerDefaultsOnBlur
                   ? () =>
                       ClashHostValidator.parseEndpoint(widget.address.text)
                           ?.portText ??
-                      '9090'
+                      ClashHostValidator.defaultPort.toString()
                   : null,
               keyboardType: TextInputType.number,
             ),

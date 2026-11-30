@@ -513,7 +513,13 @@ void main() {
     final chart = find.byWidgetPredicate((w) =>
         w is CustomPaint &&
         w.painter.runtimeType.toString() == '_SpeedChartPainter');
-    expect(tester.getSize(chart).height, 100);
+    final plot = tester.getRect(chart);
+    expect(plot.height, 100);
+    final ticks = ['1.0KB/s', '768B/s', '512B/s', '256B/s', '0B/s'];
+    for (final (index, tick) in ticks.indexed) {
+      expect(tester.getCenter(find.text(tick)).dy,
+          closeTo(plot.top + plot.height * index / 4, .01));
+    }
     for (final label in ['60s', '30s', '0s', '↓ 1.0KB/s', '↑ 512B/s']) {
       expect(find.text(label), findsOneWidget);
     }

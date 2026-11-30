@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -8,6 +9,45 @@ import 'package:proxly/services/clash_service.dart';
 import 'package:proxly/services/connection_settings_store.dart';
 
 void main() {
+  test('Android decodes large connection summaries and details', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final connections = List.generate(
+      512,
+      (index) => {
+        'id': 'connection-$index',
+        'metadata': {
+          'host': 'router.local',
+          'sourceIP': '192.168.1.10',
+          'destinationPort': 443,
+        },
+        'chains': ['DIRECT', '本地代理'],
+        'rule': 'DomainSuffix',
+      },
+    );
+    final body = utf8.encode(jsonEncode({
+      'downloadTotal': 1200,
+      'uploadTotal': 300,
+      'connections': connections,
+    }));
+    expect(body.length, greaterThan(64 * 1024));
+    final service = ClashService.forTesting(
+      config: const ClashConfig(host: 'router.local:9090', token: ''),
+      client: MockClient((_) async => http.Response.bytes(body, 200,
+          headers: {'content-type': 'application/json'})),
+    );
+
+    final summary = await service.getTrafficSnapshot(includeConnections: false);
+    expect(summary, {'count': 512, 'downloadTotal': 1200, 'uploadTotal': 300});
+
+    final details = await service.getTrafficSnapshot();
+    final entries = details['connections'] as List<ConnectionEntry>;
+    expect(entries, hasLength(512));
+    expect(entries.last.id, 'connection-511');
+    expect(entries.last.chain, '本地代理 → DIRECT');
+    expect(entries.last.destinationPort, '443');
+  });
+
   group('close individual connection', () {
     for (final code in [204, 401, 500]) {
       test('validates HTTP $code before reporting success', () async {
