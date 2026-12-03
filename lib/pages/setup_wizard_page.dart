@@ -2,6 +2,7 @@ import '../l10n/app_locale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../features/onboarding/setup_legal.dart';
 import '../main.dart';
 import '../services/connection_settings_store.dart';
 import '../services/clash_host_validator.dart';
@@ -34,6 +35,7 @@ class _SetupWizardPageState extends State<SetupWizardPage>
   late final _initialDeviceId =
       ConnectionSettingsStore.reserveInitialDeviceId();
   int _currentStep = 0;
+  bool _acceptedLegal = false;
 
   final _hostController = TextEditingController();
   final _controllerPort = TextEditingController();
@@ -123,6 +125,16 @@ class _SetupWizardPageState extends State<SetupWizardPage>
   }
 
   void _nextStep() => _goToStep(_currentStep + 1);
+
+  Future<void> _startSetup() async {
+    if (_currentStep != 0) return;
+    if (!_acceptedLegal) {
+      final accepted = await SetupLegalConsent.confirm(context);
+      if (!mounted || accepted != true || _currentStep != 0) return;
+      _acceptedLegal = true;
+    }
+    _nextStep();
+  }
 
   void _previousStep() => _goToStep(_currentStep - 1);
 
@@ -354,7 +366,11 @@ class _SetupWizardPageState extends State<SetupWizardPage>
           controller: _pageController,
           physics: const NeverScrollableScrollPhysics(),
           children: [
-            _WelcomePage(onNext: _nextStep),
+            _WelcomePage(
+              onNext: _startSetup,
+              acceptedLegal: _acceptedLegal,
+              onLegalChanged: (value) => setState(() => _acceptedLegal = value),
+            ),
             _ConfigPage(
               hostController: _hostController,
               controllerPort: _controllerPort,
@@ -418,8 +434,14 @@ class _SetupWizardPageState extends State<SetupWizardPage>
 
 class _WelcomePage extends StatelessWidget {
   final VoidCallback onNext;
+  final bool acceptedLegal;
+  final ValueChanged<bool> onLegalChanged;
 
-  const _WelcomePage({required this.onNext});
+  const _WelcomePage({
+    required this.onNext,
+    required this.acceptedLegal,
+    required this.onLegalChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -550,17 +572,24 @@ class _WelcomePage extends StatelessWidget {
           const SizedBox(height: 12),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, 48),
-                  padding:
-                      const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SetupLegalConsent(
+                  accepted: acceptedLegal,
+                  onChanged: onLegalChanged,
                 ),
-                onPressed: onNext,
-                child: Text(tr('开始设置'), textAlign: TextAlign.center),
-              ),
+                const SizedBox(height: 4),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    padding: const EdgeInsets.symmetric(
+                        vertical: 12, horizontal: 16),
+                  ),
+                  onPressed: onNext,
+                  child: Text(tr('开始设置'), textAlign: TextAlign.center),
+                ),
+              ],
             ),
           ),
         ],
