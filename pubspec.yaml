@@ -2,7 +2,7 @@ name: proxly
 description: "Clash proxy monitor and control panel."
 publish_to: 'none'
 
-version: 26.12.0+41
+version: 26.13.0+42
 
 environment:
   sdk: ^3.6.2
@@ -51,4 +51,5 @@ flutter:
     - assets/web_panel/
     - assets/web_panel/assets/
     - assets/icons/
+    - assets/onboarding/
     - assets/app_icon.png

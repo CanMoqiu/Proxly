@@ -558,6 +558,17 @@ const _english = <String, String>{
   '关闭中': 'Closing',
   '关闭更新检测': 'Disable update checks',
   '开始设置': 'Get started',
+  '使用须知': 'Terms of Use',
+  '免责声明': 'Disclaimer',
+  '隐私政策': 'Privacy Policy',
+  '我已阅读并同意《使用须知》、《免责声明》及《隐私政策》。':
+      'I have read and agree to the Terms of Use, the Disclaimer, and the Privacy Policy.',
+  '请阅读并同意《使用须知》、《免责声明》及《隐私政策》后继续。':
+      'Please read and agree to the Terms of Use, the Disclaimer, and the Privacy Policy to continue.',
+  '使用前请阅读': 'Before you get started',
+  '不同意': 'Disagree',
+  '同意并继续': 'Agree and continue',
+  '无法读取此文档': 'Could not load this document',
   '开源协议': 'Open-source license',
   '控制器地址': 'Controller address',
   '控制器密钥': 'Controller secret',

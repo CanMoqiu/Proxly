@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter/services.dart';
 import 'package:proxly/app_navigator.dart';
 import 'package:proxly/services/connection_settings_store.dart';
@@ -19,7 +20,125 @@ import 'package:proxly/widgets/keyboard_focus_reveal.dart';
 import 'package:proxly/widgets/app_popup.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+final _legalCheckbox = find.byKey(const ValueKey('setup_legal_consent'));
+
+Future<void> _acceptAndStartSetup(WidgetTester tester) async {
+  await tester.tap(_legalCheckbox);
+  await tester.pump();
+  await tester.tap(find.text('Get started'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openLegalDocument(
+  WidgetTester tester,
+  Finder link,
+  String asset,
+) async {
+  await tester.runAsync(() async {
+    await tester.tap(link);
+    await tester.pump();
+    await rootBundle.loadString(asset);
+  });
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets('unchecked consent can be declined or accepted from the dialog',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'app_language': 'en'});
+    await AppLocaleController.instance.load();
+    await tester.pumpWidget(AppLocaleScope(
+      controller: AppLocaleController.instance,
+      child:
+          MaterialApp(theme: AppTheme.light(), home: const SetupWizardPage()),
+    ));
+
+    final start = find.text('Get started');
+    final dialog = find.byType(AppDialog);
+    final config = find.byKey(const ValueKey('setup_config_scroll'));
+    expect(tester.widget<Checkbox>(_legalCheckbox).value, isFalse);
+    expect(tester.getBottomLeft(_legalCheckbox).dy,
+        lessThan(tester.getTopLeft(start).dy));
+
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(dialog, findsOneWidget);
+    expect(config.hitTestable(), findsNothing);
+    await tester.tap(find.text('Disagree'));
+    await tester.pumpAndSettle();
+    expect(start.hitTestable(), findsOneWidget);
+    expect(tester.widget<Checkbox>(_legalCheckbox).value, isFalse);
+
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    final privacy = find.descendant(
+      of: dialog,
+      matching: find.byKey(const ValueKey('setup_legal_privacy')),
+    );
+    await _openLegalDocument(tester, privacy, 'assets/onboarding/privacy.en.md');
+    expect(tester.widget<Markdown>(find.byType(Markdown)).data,
+        contains('How the app uses information'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Agree and continue'));
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(config.hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Back'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Checkbox>(_legalCheckbox).value, isTrue);
+  });
+
+  for (final (language, assetSuffix, labels, sections) in [
+    (
+      'zh_CN',
+      'zh',
+      ['《使用须知》', '《免责声明》', '《隐私政策》'],
+      ['用途与使用规则', '中国大陆网络法律风险声明', '应用如何使用信息'],
+    ),
+    (
+      'en',
+      'en',
+      ['Terms of Use', 'Disclaimer', 'Privacy Policy'],
+      ['Purpose and use', 'provided as is', 'How the app uses information'],
+    ),
+  ]) {
+    testWidgets('welcome opens each bundled legal document in $language',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'app_language': language});
+      await AppLocaleController.instance.load();
+      await tester.pumpWidget(AppLocaleScope(
+        controller: AppLocaleController.instance,
+        child:
+            MaterialApp(theme: AppTheme.dark(), home: const SetupWizardPage()),
+      ));
+
+      for (final (index, name) in ['terms', 'disclaimer', 'privacy'].indexed) {
+        final link = find.widgetWithText(TextButton, labels[index]);
+        final linkStyle = tester.widget<TextButton>(link).style!;
+        expect(linkStyle.splashFactory, NoSplash.splashFactory);
+        expect(linkStyle.overlayColor!.resolve({WidgetState.pressed}),
+            Colors.transparent);
+        expect(linkStyle.foregroundColor!.resolve({}), AppTheme.darkPrimary);
+        await _openLegalDocument(
+          tester,
+          link,
+          'assets/onboarding/$name.$assetSuffix.md',
+        );
+
+        final body = tester.widget<Markdown>(find.byType(Markdown)).data;
+        expect(body, contains(sections[index]));
+        if (language == 'en') {
+          expect(body, isNot(contains('中国大陆网络法律风险声明')));
+        }
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(tester.widget<Checkbox>(_legalCheckbox).value, isFalse);
+      }
+    });
+  }
+
   testWidgets(
       'next detects software before preferences and preserves a manual choice',
       (tester) async {
@@ -45,8 +164,7 @@ void main() {
         findsOneWidget);
     expect(tester.getRect(language).right,
         closeTo(tester.getRect(find.byType(PageView)).right - 32, 0.01));
-    await tester.tap(find.text('Get started'));
-    await tester.pumpAndSettle();
+    await _acceptAndStartSetup(tester);
     expect(find.byType(DropdownButtonFormField<RouterTool>), findsNothing);
     expect(find.text('Identify proxy software and core'), findsNothing);
     final selector = find.byKey(const ValueKey('controller_backend_picker'));
@@ -66,7 +184,8 @@ void main() {
     final port = find.byKey(const ValueKey('controller_port_field'));
     final sshPort = find.byKey(const ValueKey('ssh_port_field'));
     final sshSecret = find.byKey(const ValueKey('ssh_secret_field'));
-    String value(Finder field) => tester.widget<TextField>(field).controller!.text;
+    String value(Finder field) =>
+        tester.widget<TextField>(field).controller!.text;
     expect(value(address), isEmpty);
     expect(value(port), isEmpty);
     await tester.tap(address);
@@ -137,8 +256,7 @@ void main() {
         child: MaterialApp(
             theme: AppTheme.light(),
             home: SetupWizardPage(detectionService: detector))));
-    await tester.tap(find.text('Get started'));
-    await tester.pumpAndSettle();
+    await _acceptAndStartSetup(tester);
     final address = find.byKey(const ValueKey('controller_address_field'));
     await tester.enterText(address, 'old-router.local:9090');
     final nextPosition = tester.getCenter(find.text('Continue'));
@@ -208,12 +326,12 @@ void main() {
               navigatorKey: rootNavigatorKey,
               theme: AppTheme.light(),
               home: SetupWizardPage(detectionService: detector))));
-      await tester.tap(find.text('Get started'));
-      await tester.pumpAndSettle();
+      await _acceptAndStartSetup(tester);
       final controllerPort =
           find.byKey(const ValueKey('controller_port_field'));
       final sshPort = find.byKey(const ValueKey('ssh_port_field'));
-      expect(tester.widget<TextField>(controllerPort).controller!.text, isEmpty);
+      expect(
+          tester.widget<TextField>(controllerPort).controller!.text, isEmpty);
       expect(tester.widget<TextField>(sshPort).controller!.text, isEmpty);
       expect(find.descendant(of: sshPort, matching: find.text('22')),
           findsNothing);
@@ -306,8 +424,7 @@ void main() {
       child:
           MaterialApp(theme: AppTheme.light(), home: const SetupWizardPage()),
     ));
-    await tester.tap(find.text('Get started'));
-    await tester.pumpAndSettle();
+    await _acceptAndStartSetup(tester);
 
     final name = find.byKey(const ValueKey('controller_name_field'));
     final field = tester.widget<TextField>(name);
@@ -347,8 +464,7 @@ void main() {
       child:
           MaterialApp(theme: AppTheme.light(), home: const SetupWizardPage()),
     ));
-    await tester.tap(find.text('Get started'));
-    await tester.pumpAndSettle();
+    await _acceptAndStartSetup(tester);
 
     final form = find.byType(ControllerFormFields);
     expect(find.descendant(of: form, matching: find.byType(Divider)),
@@ -443,8 +559,7 @@ void main() {
     for (final isSetup in [true, false]) {
       if (isSetup) {
         await pumpPage(SetupWizardPage(detectionService: service));
-        await tester.tap(find.text('Get started'));
-        await tester.pumpAndSettle();
+        await _acceptAndStartSetup(tester);
         await tester.enterText(address, 'router.local');
         FocusManager.instance.primaryFocus?.unfocus();
         await tester.pumpAndSettle();
@@ -491,8 +606,7 @@ void main() {
         home: const SetupWizardPage(),
       ),
     ));
-    await tester.tap(find.text('Get started'));
-    await tester.pumpAndSettle();
+    await _acceptAndStartSetup(tester);
     final backBefore = tester.getRect(find.text('Back'));
     final nextBefore = tester.getRect(find.text('Continue'));
     final field = find.byKey(const ValueKey('ssh_secret_field'));
@@ -518,8 +632,7 @@ void main() {
       child:
           MaterialApp(theme: AppTheme.light(), home: const SetupWizardPage()),
     ));
-    await tester.tap(find.text('Get started'));
-    await tester.pumpAndSettle();
+    await _acceptAndStartSetup(tester);
     await tester.enterText(
         find.byKey(const ValueKey('controller_address_field')),
         'router.local:9090');
@@ -569,8 +682,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Get started'));
-    await tester.pumpAndSettle();
+    await _acceptAndStartSetup(tester);
     await tester.enterText(
         find.byKey(const ValueKey('controller_address_field')),
         '192.168.1.1:9090');
@@ -650,8 +762,7 @@ void main() {
       findsNothing,
     );
 
-    await tester.tap(find.text('Get started'));
-    await tester.pumpAndSettle();
+    await _acceptAndStartSetup(tester);
     expect(find.byKey(const ValueKey('setup_config_scroll')), findsOneWidget);
     expect(
       find.ancestor(
