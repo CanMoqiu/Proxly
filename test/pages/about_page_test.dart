@@ -12,6 +12,8 @@ import 'package:proxly/pages/about_page.dart';
 import 'package:proxly/pages/developer_options_page.dart';
 import 'package:proxly/services/optional_settings_visibility.dart';
 import 'package:proxly/services/update_service.dart';
+import 'package:proxly/widgets/app_popup.dart';
+import 'package:proxly/widgets/update_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -128,8 +130,7 @@ void main() {
     expect(find.textContaining('英文原文具有法律效力'), findsNothing);
   });
 
-  testWidgets(
-      'available update survives page recreation until its version is skipped',
+  testWidgets('a skipped update can be reopened by a manual check',
       (tester) async {
     const update = UpdateInfo(
       tag: 'v26.4',
@@ -146,10 +147,29 @@ void main() {
     await tester.pumpAndSettle();
     await _pumpAboutPage(tester, 'zh_CN');
     expect(find.text('更新'), findsOneWidget);
-    await UpdateService.instance.skipVersion('v26.4.0');
-    await tester.pump();
+    unawaited(AppPopup.dialog<void>(
+      context: tester.element(find.byType(AboutPage)),
+      builder: (_) => const UpdateDialog(info: update, autoTriggered: true),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('跳过此版本'));
+    await tester.pumpAndSettle();
     expect(find.text('更新'), findsNothing);
     expect(find.text('检查更新'), findsOneWidget);
+
+    await http.runWithClient(() async {
+      await tester.tap(find.text('检查更新'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('更新'));
+      await tester.pumpAndSettle();
+      expect(find.text('发现新版本 26.4'), findsOneWidget);
+      expect(find.text('立即更新'), findsOneWidget);
+    },
+        () => MockClient((_) async => http.Response(
+              '{"tag_name":"v26.4.0","assets":[{"name":"app.apk",'
+              '"browser_download_url":"https://example.com/app.apk"}]}',
+              200,
+            )));
   });
 
   testWidgets('manual update checks use short labels for each state',

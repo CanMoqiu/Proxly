@@ -52,7 +52,7 @@ void main() {
         expect(update?.sha256, 'a' * 64);
         await service.skipVersion('v26.11.2');
         expect(service.availableUpdate.value, isNull);
-        expect(await service.checkForUpdate(silent: false), isNull);
+        expect((await service.checkForUpdate(silent: false))?.tag, 'v26.11.2');
       },
           () => MockClient((_) async {
                 return http.Response(
@@ -77,9 +77,14 @@ void main() {
     test('$platform shares metadata checks, throttling, skip and opt-out',
         () async {
       debugDefaultTargetPlatformOverride = platform;
+      var now = DateTime(2026, 12, 6);
+      final service = UpdateService.forTesting(
+        temporaryDirectory: () async => Directory.systemTemp,
+        now: () => now,
+      );
+      addTearDown(service.availableUpdate.dispose);
       var requests = 0;
       await http.runWithClient(() async {
-        final service = UpdateService.instance;
         final update = await service.checkForUpdate(silent: true);
         expect(update, isNotNull);
         expect(update!.tag, 'v27.4.0');
@@ -94,11 +99,23 @@ void main() {
         expect(requests, 1);
         await service.skipVersion(update.tag);
         expect(service.availableUpdate.value, isNull);
-        expect(await service.checkForUpdate(silent: false), isNull);
-        expect(requests, 2);
-        await service.setAutomaticCheckEnabled(false);
+        now = now.add(const Duration(days: 1));
         expect(await service.checkForUpdate(silent: true), isNull);
         expect(requests, 2);
+        expect(service.availableUpdate.value, isNull);
+
+        final manualUpdate = await service.checkForUpdate(silent: false);
+        expect(manualUpdate?.tag, update.tag);
+        expect(service.availableUpdate.value, same(manualUpdate));
+        now = now.add(const Duration(days: 1));
+        expect(await service.checkForUpdate(silent: true), isNull);
+        expect(requests, 4);
+        expect(service.availableUpdate.value, same(manualUpdate));
+
+        await service.setAutomaticCheckEnabled(false);
+        now = now.add(const Duration(days: 1));
+        expect(await service.checkForUpdate(silent: true), isNull);
+        expect(requests, 4);
       },
           () => MockClient((request) async {
                 requests++;

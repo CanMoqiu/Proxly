@@ -121,8 +121,8 @@ class UpdateService {
     }
   }
 
-  /// Automatic checks respect the preference and separate success and retry
-  /// intervals. Both entry points honor skipped versions.
+  /// Automatic checks honor skipped versions and use separate success and
+  /// retry intervals. Manual checks can find a skipped version again.
   Future<UpdateInfo?> checkForUpdate({required bool silent}) async {
     if (!AppPlatform.supportsUpdateChecks) return null;
     try {
@@ -139,6 +139,13 @@ class UpdateService {
         _updateCheck = null;
       });
       final update = await pending;
+      final skippedTag = silent ? prefs.getString(_skipKey) : null;
+      if (update != null &&
+          skippedTag != null &&
+          compareNumericVersions(update.tag, skippedTag) == 0) {
+        return null;
+      }
+      availableUpdate.value = update;
       return silent && !(prefs.getBool(_autoCheckKey) ?? true) ? null : update;
     } catch (_) {
       if (silent) return null;
@@ -162,13 +169,7 @@ class UpdateService {
     }
     // A valid response counts even when this platform has no newer package.
     await prefs.setInt(_prefKey, _now().millisecondsSinceEpoch);
-    final skippedTag = prefs.getString(_skipKey);
-    final skipped = update != null &&
-        skippedTag != null &&
-        compareNumericVersions(update.tag, skippedTag) == 0;
-    final available = skipped ? null : update;
-    availableUpdate.value = available;
-    return available;
+    return update;
   }
 
   Future<UpdateInfo?> _fetchUpdate() async {
@@ -249,7 +250,7 @@ class UpdateService {
     return match?.group(1);
   }
 
-  /// Skip this version in subsequent automatic and manual checks.
+  /// Dismiss this version and suppress subsequent automatic reminders for it.
   Future<void> skipVersion(String tag) async {
     final prefs = await SharedPreferences.getInstance();
     if (!await prefs.setString(_skipKey, tag)) {
