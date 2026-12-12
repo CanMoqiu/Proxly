@@ -55,14 +55,17 @@ class UpdateDownloadSizeGuard {
 class UpdateService {
   UpdateService._()
       : _temporaryDirectory = getTemporaryDirectory,
-        _documentsDirectory = getApplicationDocumentsDirectory;
+        _documentsDirectory = getApplicationDocumentsDirectory,
+        _now = DateTime.now;
   @visibleForTesting
   UpdateService.forTesting({
     required Future<Directory> Function() temporaryDirectory,
     Future<Directory> Function() documentsDirectory =
         getApplicationDocumentsDirectory,
+    DateTime Function()? now,
   })  : _temporaryDirectory = temporaryDirectory,
-        _documentsDirectory = documentsDirectory;
+        _documentsDirectory = documentsDirectory,
+        _now = now ?? DateTime.now;
   static final instance = UpdateService._();
 
   static const _maxPackageBytes = 250 * 1024 * 1024;
@@ -70,6 +73,9 @@ class UpdateService {
 
   static const _repo = 'CanMoqiu/proxly';
   static const _prefKey = 'last_update_check';
+  static const _failedCheckKey = 'last_failed_update_check';
+  static const _successInterval = Duration(hours: 24);
+  static const _failureInterval = Duration(minutes: 5);
   static const _autoCheckKey = 'automatic_update_check_enabled';
   static const _skipKey = 'skipped_update_version';
   static const _cachedTagKey = 'cached_apk_tag';
@@ -81,7 +87,9 @@ class UpdateService {
   final ValueNotifier<UpdateInfo?> availableUpdate = ValueNotifier(null);
   final Future<Directory> Function() _temporaryDirectory;
   final Future<Directory> Function() _documentsDirectory;
+  final DateTime Function() _now;
   Future<void>? _apkCleanup;
+  Future<UpdateInfo?>? _updateCheck;
 
   /// Remove only our obsolete installer, never a newer APK awaiting installation.
   Future<void> cleanupInstalledApk() => _apkCleanup ??= _cleanupInstalledApk();
@@ -113,91 +121,107 @@ class UpdateService {
     }
   }
 
-  /// Silent checks suppress failures and respect automatic-check settings,
-  /// 24-hour throttling and skipped versions. Manual checks only honor skips.
+  /// Automatic checks respect the preference and separate success and retry
+  /// intervals. Both entry points honor skipped versions.
   Future<UpdateInfo?> checkForUpdate({required bool silent}) async {
     if (!AppPlatform.supportsUpdateChecks) return null;
-    final prefs = await SharedPreferences.getInstance();
-
-    if (silent) {
-      if (!(prefs.getBool(_autoCheckKey) ?? true)) return null;
-      final last = prefs.getInt(_prefKey) ?? 0;
-      final elapsed = DateTime.now().millisecondsSinceEpoch - last;
-      if (elapsed < const Duration(hours: 24).inMilliseconds) return null;
-    }
-
     try {
-      final res = await http.get(
-        Uri.parse('https://api.github.com/repos/$_repo/releases/latest'),
-        headers: {'Accept': 'application/vnd.github.v3+json'},
-      ).timeout(const Duration(seconds: 10));
-
-      if (res.statusCode == 403) {
-        throw Exception(tr('GitHub API 请求频率超限，请稍后再试'));
-      }
-      if (res.statusCode != HttpStatus.ok) {
-        throw Exception(tr('GitHub API 请求失败 (${res.statusCode})'));
-      }
-
-      final decoded = jsonDecode(res.body);
-      if (decoded is! Map<String, dynamic>) {
-        throw Exception(tr('GitHub API 返回格式异常'));
-      }
-      final json = decoded;
-      final githubTag = (json['tag_name'] as String? ?? '').trim();
-      final info = await PackageInfo.fromPlatform();
-      final localTag = 'v${info.version}';
-
-      // Throttle successful checks even when no newer release is available.
-      await prefs.setInt(_prefKey, DateTime.now().millisecondsSinceEpoch);
-
-      if (githubTag.isEmpty) return null;
-      final hasPlaceholderTag = _placeholderTag.hasMatch(githubTag);
-      final tag =
-          hasPlaceholderTag ? _tagFromReleaseTitle(json['name']) : githubTag;
-      if (tag == null) throw FormatException(tr('版本格式异常'));
-      final comparison = compareNumericVersions(tag, localTag);
-      if (comparison == null) {
-        throw FormatException(tr('版本格式异常'));
-      }
-      if (comparison <= 0) return null;
-
-      if (prefs.getString(_skipKey) == tag) return null;
-
-      final assets =
-          (json['assets'] as List? ?? []).cast<Map<String, dynamic>>();
-      final isIOS = AppPlatform.isIOS;
-      final extension = isIOS ? '.ipa' : '.apk';
-      final platform = isIOS ? 'iOS' : 'Android';
-      // A placeholder tag is usable only when the package confirms the title.
-      final expectedName =
-          'Proxly-$platform-${displayAppVersion(tag)}$extension';
-      final asset = assets.firstWhere((asset) {
-        final name = asset['name'] as String? ?? '';
-        final matchesName =
-            hasPlaceholderTag ? name == expectedName : name.endsWith(extension);
-        return matchesName &&
-            (asset['browser_download_url'] as String? ?? '').trim().isNotEmpty;
-      }, orElse: () => {});
-      if (asset.isEmpty) return null;
-      final downloadUrl = (asset['browser_download_url'] as String).trim();
-
-      final update = UpdateInfo(
-        tag: tag,
-        apkUrl: isIOS ? '' : downloadUrl,
-        ipaUrl: isIOS ? downloadUrl : '',
-        sha256: _parseSha256Digest(asset['digest'] as String?),
-        body: json['body'] as String?,
-      );
-      availableUpdate.value = update;
-      return update;
-    } catch (e) {
-      if (silent) {
-        await prefs.setInt(_prefKey, DateTime.now().millisecondsSinceEpoch);
+      final prefs = await SharedPreferences.getInstance();
+      if (silent &&
+          (!(prefs.getBool(_autoCheckKey) ?? true) ||
+              _updateCheck != null ||
+              _checkedWithin(prefs.getInt(_prefKey), _successInterval) ||
+              _checkedWithin(
+                  prefs.getInt(_failedCheckKey), _failureInterval))) {
         return null;
       }
+      final pending = _updateCheck ??= _checkAndRecord(prefs).whenComplete(() {
+        _updateCheck = null;
+      });
+      final update = await pending;
+      return silent && !(prefs.getBool(_autoCheckKey) ?? true) ? null : update;
+    } catch (_) {
+      if (silent) return null;
       rethrow;
     }
+  }
+
+  bool _checkedWithin(int? timestamp, Duration interval) {
+    if (timestamp == null) return false;
+    final elapsed = _now().millisecondsSinceEpoch - timestamp;
+    return elapsed >= 0 && elapsed < interval.inMilliseconds;
+  }
+
+  Future<UpdateInfo?> _checkAndRecord(SharedPreferences prefs) async {
+    final UpdateInfo? update;
+    try {
+      update = await _fetchUpdate();
+    } catch (_) {
+      await prefs.setInt(_failedCheckKey, _now().millisecondsSinceEpoch);
+      rethrow;
+    }
+    // A valid response counts even when this platform has no newer package.
+    await prefs.setInt(_prefKey, _now().millisecondsSinceEpoch);
+    final skippedTag = prefs.getString(_skipKey);
+    final skipped = update != null &&
+        skippedTag != null &&
+        compareNumericVersions(update.tag, skippedTag) == 0;
+    final available = skipped ? null : update;
+    availableUpdate.value = available;
+    return available;
+  }
+
+  Future<UpdateInfo?> _fetchUpdate() async {
+    final res = await http.get(
+      Uri.parse('https://api.github.com/repos/$_repo/releases/latest'),
+      headers: {'Accept': 'application/vnd.github.v3+json'},
+    ).timeout(const Duration(seconds: 10));
+
+    if (res.statusCode == 403) {
+      throw Exception(tr('GitHub API 请求频率超限，请稍后再试'));
+    }
+    if (res.statusCode != HttpStatus.ok) {
+      throw Exception(tr('GitHub API 请求失败 (${res.statusCode})'));
+    }
+
+    final decoded = jsonDecode(res.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw Exception(tr('GitHub API 返回格式异常'));
+    }
+    final githubTag = (decoded['tag_name'] as String? ?? '').trim();
+    final hasPlaceholderTag = _placeholderTag.hasMatch(githubTag);
+    final tag =
+        hasPlaceholderTag ? _tagFromReleaseTitle(decoded['name']) : githubTag;
+    if (tag == null || tag.isEmpty) throw FormatException(tr('版本格式异常'));
+    final info = await PackageInfo.fromPlatform();
+    final comparison = compareNumericVersions(tag, info.version);
+    if (comparison == null) throw FormatException(tr('版本格式异常'));
+    if (comparison <= 0) return null;
+
+    final assets =
+        (decoded['assets'] as List? ?? []).cast<Map<String, dynamic>>();
+    final isIOS = AppPlatform.isIOS;
+    final extension = isIOS ? '.ipa' : '.apk';
+    final platform = isIOS ? 'iOS' : 'Android';
+    // A placeholder tag is usable only when the package confirms the title.
+    final expectedName = 'Proxly-$platform-${displayAppVersion(tag)}$extension';
+    final asset = assets.firstWhere((asset) {
+      final name = asset['name'] as String? ?? '';
+      final matchesName =
+          hasPlaceholderTag ? name == expectedName : name.endsWith(extension);
+      return matchesName &&
+          (asset['browser_download_url'] as String? ?? '').trim().isNotEmpty;
+    }, orElse: () => {});
+    if (asset.isEmpty) return null;
+    final downloadUrl = (asset['browser_download_url'] as String).trim();
+
+    return UpdateInfo(
+      tag: tag,
+      apkUrl: isIOS ? '' : downloadUrl,
+      ipaUrl: isIOS ? downloadUrl : '',
+      sha256: _parseSha256Digest(asset['digest'] as String?),
+      body: decoded['body'] as String?,
+    );
   }
 
   String? _tagFromReleaseTitle(Object? value) {
@@ -228,7 +252,13 @@ class UpdateService {
   /// Skip this version in subsequent automatic and manual checks.
   Future<void> skipVersion(String tag) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_skipKey, tag);
+    if (!await prefs.setString(_skipKey, tag)) {
+      throw StateError('Could not save the skipped update version');
+    }
+    final available = availableUpdate.value;
+    if (available != null && compareNumericVersions(available.tag, tag) == 0) {
+      availableUpdate.value = null;
+    }
   }
 
   Future<bool> _isLikelyPackage(File file, _UpdatePackage package) async {

@@ -198,6 +198,16 @@ void main() {
       SharedPreferences.setMockInitialValues({'app_language': 'en'});
       await AppLocaleController.instance.load();
       final service = _IpaUpdateService();
+      const channel = MethodChannel('proxly/ipa_share');
+      final shareCalls = <MethodCall>[];
+      final shareResult = Completer<void>();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        shareCalls.add(call);
+        if (shareCalls.length == 1) await shareResult.future;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(AppLocaleScope(
         controller: AppLocaleController.instance,
         child: MaterialApp(
@@ -228,15 +238,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(find.byType(UpdateDialog), findsOneWidget);
+      final share = find.widgetWithText(FilledButton, 'Share IPA');
       if (succeeds) {
         expect(
           find.textContaining('Proxly/Downloads in Files'),
           findsOneWidget,
         );
+        await tester.tap(share);
+        await tester.pump();
+        expect(shareCalls.single.method, 'shareIpa');
+        expect(shareCalls.single.arguments, 'Proxly-iOS-27.4.ipa');
+        expect(tester.widget<FilledButton>(share).onPressed, isNull);
+        shareResult.completeError(PlatformException(code: 'share_failed'));
+        await tester.pumpAndSettle();
+        expect(find.text('Operation failed. Please retry.'), findsOneWidget);
+        await tester.tap(share);
+        await tester.pumpAndSettle();
+        expect(shareCalls, hasLength(2));
+        expect(service.requests, 1);
+        expect(find.text('Operation failed. Please retry.'), findsNothing);
         await tester.tap(find.text('Done'));
         await tester.pumpAndSettle();
         expect(find.byType(UpdateDialog), findsNothing);
       } else {
+        expect(share, findsNothing);
+        expect(shareCalls, isEmpty);
         expect(find.textContaining('Connection lost'), findsOneWidget);
         expect(find.text('Download IPA').hitTestable(), findsOneWidget);
       }

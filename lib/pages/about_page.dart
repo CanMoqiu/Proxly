@@ -76,7 +76,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     final info = UpdateService.instance.availableUpdate.value;
     setState(() {
       _latestInfo = info;
-      if (info != null) _updateState = _UpdateState.available;
+      if (_updateState == _UpdateState.checking) return;
+      if (info != null) {
+        _updateState = _UpdateState.available;
+      } else if (_updateState == _UpdateState.available) {
+        _updateState = _UpdateState.idle;
+      }
     });
   }
 

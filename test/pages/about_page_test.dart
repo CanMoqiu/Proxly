@@ -128,7 +128,8 @@ void main() {
     expect(find.textContaining('英文原文具有法律效力'), findsNothing);
   });
 
-  testWidgets('available update stays in memory across page recreation',
+  testWidgets(
+      'available update survives page recreation until its version is skipped',
       (tester) async {
     const update = UpdateInfo(
       tag: 'v26.4',
@@ -145,6 +146,10 @@ void main() {
     await tester.pumpAndSettle();
     await _pumpAboutPage(tester, 'zh_CN');
     expect(find.text('更新'), findsOneWidget);
+    await UpdateService.instance.skipVersion('v26.4.0');
+    await tester.pump();
+    expect(find.text('更新'), findsNothing);
+    expect(find.text('检查更新'), findsOneWidget);
   });
 
   testWidgets('manual update checks use short labels for each state',

@@ -61,7 +61,7 @@ Actions 的 `release` 模式使用以下 Secrets 和仓库变量 `ANDROID_CERT_S
 
 打包时校验证书摘要，密钥在 runner 临时目录恢复并在结束后清除。不要将密钥或密码写入日志、缓存和附件。
 
-本地使用未跟踪的 `android/key.properties`，填写 `storeFile`（绝对路径）、`storeType=PKCS12`、`storePassword`、`keyAlias` 和 `keyPassword`：
+本地签名配置填写 `storeFile`（绝对路径）、`storeType=PKCS12`、`storePassword`、`keyAlias` 和 `keyPassword`。将配置保存在项目外的签名目录，并在未跟踪的 `android/local.properties` 中设置 `proxly.signing.properties` 为该配置文件的绝对路径。未设置时，Gradle 默认读取 `android/key.properties`。
 
 ```sh
 flutter pub get --enforce-lockfile

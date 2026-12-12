@@ -30,7 +30,7 @@ Use **Clear Fake IP cache** under **Runtime actions** if stale mappings affect d
 
 ## App updates
 
-- In **Settings → About Proxly**, check for updates or turn off automatic update checks. Automatic checks run at startup at most once every 24 hours. **Skip this version** applies to both automatic and manual checks.
+- In **Settings → About Proxly**, check for updates or turn off automatic update checks. When enabled, checks run on cold launch and on return after at least five minutes in the background. A successful check suppresses automatic checks for 24 hours. A failed check can retry on the next trigger after five minutes. You can retry manually at any time. **Skip this version** applies to both automatic and manual checks.
 - On Android, the update dialog downloads the APK and opens the installer. On iOS, the update dialog downloads the IPA to Files. For its location and installation steps, see the [iOS installation guide](ios-selfsign.en.md#updates-and-renewal).
 
 ## Optional settings

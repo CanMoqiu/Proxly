@@ -5,10 +5,15 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.isFile()) {
+    localPropertiesFile.withInputStream { localProperties.load(it) }
+}
 def keystoreProperties = new Properties()
-def keystorePropertiesFile = rootProject.file("key.properties")
-if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+def keystorePropertiesFile = rootProject.file(localProperties.getProperty("proxly.signing.properties", "key.properties"))
+if (keystorePropertiesFile.isFile()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
 }
 def unsignedRelease = System.getenv("PROXLY_UNSIGNED_ANDROID_RELEASE") == "1"
 def hasReleaseSigning = ["storeFile", "storePassword", "keyAlias", "keyPassword"]
@@ -18,7 +23,7 @@ gradle.taskGraph.whenReady { graph ->
     if (!unsignedRelease && !hasReleaseSigning &&
             graph.allTasks.any { it.name.toLowerCase().contains("release") }) {
         throw new GradleException(
-                "Release signing is not configured. Create android/key.properties with storeFile, storePassword, keyAlias, and keyPassword.")
+                "Release signing is not configured. Use android/key.properties or set proxly.signing.properties in android/local.properties.")
     }
 }
 

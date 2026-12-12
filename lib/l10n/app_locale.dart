@@ -642,6 +642,7 @@ const _english = <String, String>{
   '取消下载': 'Cancel download',
   '下载 IPA': 'Download IPA',
   '下载完成': 'Download complete',
+  '分享 IPA': 'Share IPA',
   '取消': 'Cancel',
   '稍后': 'Later',
   '去开启': 'Open settings',

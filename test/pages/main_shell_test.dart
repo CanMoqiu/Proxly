@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:proxly/app_route_observer.dart';
 import 'package:proxly/l10n/app_locale.dart';
 import 'package:proxly/pages/connections_page.dart';
@@ -141,6 +144,72 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 4));
+  },
+      variant:
+          TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
+
+  testWidgets('automatic updates check on cold launch and five-minute resume',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'app_language': 'en'});
+    await AppLocaleController.instance.load();
+    PackageInfo.setMockInitialValues(
+      appName: 'Proxly',
+      packageName: 'top.canmoqiu.proxly',
+      version: '26.13.0',
+      buildNumber: '42',
+      buildSignature: '',
+    );
+    final session = _CountingSession();
+    addTearDown(session.dispose);
+    var now = DateTime(2026, 12, 6);
+    var requests = 0;
+
+    Future<void> resumeAfter(Duration elapsed) async {
+      final binding = tester.binding;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      now = now.add(elapsed - const Duration(seconds: 1));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      now = now.add(const Duration(seconds: 1));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    }
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(AppLocaleScope(
+        controller: AppLocaleController.instance,
+        child: MaterialApp(
+          navigatorObservers: [shellRouteObserver],
+          home:
+              MainShell(detectionSession: session, backgroundClock: () => now),
+        ),
+      ));
+      await tester.pump(const Duration(seconds: 3));
+      expect(requests, 1);
+
+      await resumeAfter(const Duration(minutes: 5));
+      expect(requests, 1);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('last_update_check');
+      await resumeAfter(const Duration(minutes: 4, seconds: 59));
+      expect(requests, 1);
+      await resumeAfter(const Duration(minutes: 5));
+      expect(requests, 2);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(requests, 2);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+        () => MockClient((request) async {
+              if (request.url.host != 'api.github.com') {
+                return http.Response('', 503);
+              }
+              requests++;
+              expect(
+                  request.url.path, '/repos/CanMoqiu/proxly/releases/latest');
+              return http.Response('{"tag_name":"v26.13.0"}', 200);
+            }));
   },
       variant:
           TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));

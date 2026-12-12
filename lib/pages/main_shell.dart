@@ -39,6 +39,8 @@ class _MainShellState extends State<MainShell>
   bool _showConsoleButton = false;
   String _connectionsTabMode = 'webview';
   Timer? _warmupTimer;
+  Timer? _updateCheckTimer;
+  bool _initialUpdateCheckPending = false;
   bool _proxySettled = false;
   late final _resumeState = WebPanelResumeState(now: widget.backgroundClock);
   int _deviceViewEpoch = 0;
@@ -87,9 +89,15 @@ class _MainShellState extends State<MainShell>
     if (elapsed != null) {
       if (elapsed >= WebPanelResumeState.longBackgroundThreshold) {
         _refreshBackendOnLaunch();
+        unawaited(_autoCheckUpdate());
       } else {
         unawaited(_detection.refresh());
       }
+    }
+    if (state == AppLifecycleState.resumed &&
+        _initialUpdateCheckPending &&
+        _updateCheckTimer == null) {
+      unawaited(_autoCheckUpdate());
     }
     _scheduleWarmup();
   }
@@ -110,14 +118,25 @@ class _MainShellState extends State<MainShell>
       if (mounted) _refreshBackendOnLaunch();
     });
     if (AppPlatform.supportsUpdateChecks) {
-      Future.delayed(const Duration(seconds: 3), _autoCheckUpdate);
+      _initialUpdateCheckPending = true;
+      _updateCheckTimer = Timer(const Duration(seconds: 3), () {
+        _updateCheckTimer = null;
+        unawaited(_autoCheckUpdate());
+      });
     }
   }
 
   Future<void> _autoCheckUpdate() async {
-    if (!mounted || !AppPlatform.supportsUpdateChecks) return;
+    if (!mounted ||
+        !AppPlatform.supportsUpdateChecks ||
+        !_resumeState.foreground) {
+      return;
+    }
+    _initialUpdateCheckPending = false;
+    _updateCheckTimer?.cancel();
+    _updateCheckTimer = null;
     final info = await UpdateService.instance.checkForUpdate(silent: true);
-    if (info != null && mounted) {
+    if (info != null && mounted && _resumeState.foreground) {
       AppPopup.dialog(
         context: context,
         builder: (_) => UpdateDialog(info: info, autoTriggered: true),
@@ -150,6 +169,7 @@ class _MainShellState extends State<MainShell>
   void dispose() {
     shellRouteObserver.unsubscribe(this);
     _warmupTimer?.cancel();
+    _updateCheckTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     ControllerConnectionState.instance.removeListener(_scheduleWarmup);
     ConnectionSettingsStore.instance.removeListener(_handleDeviceSettings);

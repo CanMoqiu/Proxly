@@ -21,7 +21,7 @@ shasum -a 256 FILE.ipa
 
 ## Updates and renewal
 
-Starting with 26.11.2, tap **Download IPA** in the update prompt. When the download finishes, open Files and find `Proxly/Downloads` under **On My iPhone** or **On My iPad**, then import the IPA into your signing tool. You can also download it manually from Releases.
+Tap **Download IPA** in the update prompt. When it finishes, tap **Share IPA** and choose a signing tool that can receive IPA files from the system share sheet. You can also import the file from `Proxly/Downloads` under **On My iPhone** or **On My iPad** in Files, or download it manually from Releases.
 
 Install over the existing app using the same actual Bundle ID, signing identity, and Keychain access configuration. The project Bundle ID is `top.canmoqiu.proxly`. Uninstalling or changing the signing configuration may affect local settings and credential access. Certificate lifetime and renewal depend on the signing tool. To build your own package, see the [mobile build guide](mobile-builds.en.md).
 

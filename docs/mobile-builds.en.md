@@ -61,7 +61,7 @@ The Actions `release` mode uses these Secrets and the repository variable `ANDRO
 
 Packaging verifies the certificate digest. The key is restored into the runner's temporary directory and removed afterward. Keep keys and passwords out of logs, caches, and attachments.
 
-For local builds, use an untracked `android/key.properties` containing `storeFile` (absolute path), `storeType=PKCS12`, `storePassword`, `keyAlias`, and `keyPassword`:
+For local builds, put `storeFile` (absolute path), `storeType=PKCS12`, `storePassword`, `keyAlias`, and `keyPassword` in a signing configuration file outside the project. Set `proxly.signing.properties` in the untracked `android/local.properties` to the absolute path of that file. If the setting is absent, Gradle reads `android/key.properties` by default.
 
 ```sh
 flutter pub get --enforce-lockfile

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -50,6 +51,7 @@ void main() {
         expect(isIOS ? update?.ipaUrl : update?.apkUrl, url);
         expect(update?.sha256, 'a' * 64);
         await service.skipVersion('v26.11.2');
+        expect(service.availableUpdate.value, isNull);
         expect(await service.checkForUpdate(silent: false), isNull);
       },
           () => MockClient((_) async {
@@ -91,6 +93,7 @@ void main() {
         expect(await service.checkForUpdate(silent: true), isNull);
         expect(requests, 1);
         await service.skipVersion(update.tag);
+        expect(service.availableUpdate.value, isNull);
         expect(await service.checkForUpdate(silent: false), isNull);
         expect(requests, 2);
         await service.setAutomaticCheckEnabled(false);
@@ -121,4 +124,55 @@ void main() {
               }));
     });
   }
+
+  test('automatic failures retry after five minutes while success lasts a day',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    var now = DateTime(2026, 12, 6);
+    final service = UpdateService.forTesting(
+      temporaryDirectory: () async => Directory.systemTemp,
+      now: () => now,
+    );
+    addTearDown(service.availableUpdate.dispose);
+    var requests = 0;
+    await http.runWithClient(() async {
+      expect(await service.checkForUpdate(silent: true), isNull);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt('last_update_check'), isNull);
+
+      now = now.add(const Duration(minutes: 4, seconds: 59));
+      expect(await service.checkForUpdate(silent: true), isNull);
+      expect(requests, 1);
+      await expectLater(
+          service.checkForUpdate(silent: false), throwsFormatException);
+      expect(requests, 2);
+
+      now = now.add(const Duration(minutes: 4, seconds: 59));
+      expect(await service.checkForUpdate(silent: true), isNull);
+      expect(requests, 2);
+      now = now.add(const Duration(seconds: 1));
+      expect((await service.checkForUpdate(silent: true))?.tag, 'v27.4.0');
+      expect(requests, 3);
+
+      now = now.add(const Duration(hours: 23, minutes: 59, seconds: 59));
+      expect(await service.checkForUpdate(silent: true), isNull);
+      expect(requests, 3);
+      now = now.add(const Duration(seconds: 1));
+      expect(await service.checkForUpdate(silent: true), isNull);
+      expect(requests, 4);
+      expect(service.availableUpdate.value, isNull);
+    },
+        () => MockClient((_) async {
+              requests++;
+              return switch (requests) {
+                1 => http.Response('', 503),
+                2 => http.Response('{"tag_name":"malformed"}', 200),
+                3 => http.Response(
+                    '{"tag_name":"v27.4.0","assets":[{"name":"Proxly-Android-27.4.apk",'
+                    '"browser_download_url":"https://example.com/update.apk"}]}',
+                    200),
+                _ => http.Response('{"tag_name":"v27.3.2"}', 200),
+              };
+            }));
+  });
 }
