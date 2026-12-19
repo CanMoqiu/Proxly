@@ -86,3 +86,5 @@ icon.png
 
 # Ignore aoci files
 aoci*.txt
+# Widget Preview related
+.widget_preview/

@@ -8,7 +8,7 @@ Proxly bundles Zashboard; no dashboard files need to be deployed on the router. 
 
 Phones use the mobile layout; Android tablets and iPads use the desktop layout. Embedded tabs hide web navigation and the overview sidebar; the standalone console retains them. Connections use cards on phones and tablets, with the same customizable defaults.
 
-Card fields, table columns, and chain display are saved per controller profile, with separate settings for phone and tablet layouts. The app manages display mode and sorting, and imports preserve connection content settings. Once optional settings are visible, use Advanced options to switch between native and web Connections. See [Optional settings](dashboard.en.md#optional-settings).
+Card fields, table columns, and chain display are saved per controller profile, with separate settings for phone and tablet layouts. The app manages display mode and sorting, and imports preserve connection content settings. The Proxy and Connections tabs use the bundled panel for OpenClash, Nikki, and generic Mihomo configurations.
 
 The iOS Proxy page supports native history-back gestures from Rules to Proxy. Horizontal page swipes inside the panel are disabled; use page buttons or app navigation.
 

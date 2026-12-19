@@ -707,7 +707,7 @@ class WebPanelControllerBridge {
       customClient: handshake,
     ).then((socket) {
       if (expired || _closed) {
-        unawaited(socket.close());
+        unawaited(_closeSocket(socket));
         throw StateError('Controller bridge is closed');
       }
       return socket;
@@ -717,45 +717,72 @@ class WebPanelControllerBridge {
       throw TimeoutException('Controller WebSocket handshake timed out');
     });
     if (_closed) {
-      await upstream.close();
+      await _closeSocket(upstream);
       throw StateError('Controller bridge is closed');
     }
     late final WebSocket downstream;
     try {
       downstream = await WebSocketTransformer.upgrade(request);
     } catch (_) {
-      await upstream.close();
+      await _closeSocket(upstream);
       rethrow;
     }
+    if (_closed) {
+      await Future.wait([_closeSocket(upstream), _closeSocket(downstream)]);
+      return;
+    }
+
     _webSockets
       ..add(upstream)
       ..add(downstream);
-    if (observation != null) {
-      connectionState!.reportStatus(observation, HttpStatus.ok);
-    }
+    void upstreamEnded() => _upstreamEnded(upstream, downstream);
+    void downstreamEnded() => _closeSocketPair(downstream, upstream);
     downstream.listen(
-      upstream.add,
-      onError: (_) => _closeSocketPair(downstream, upstream),
-      onDone: () => _closeSocketPair(downstream, upstream),
+      (message) => _forwardSocketMessage(upstream, message, upstreamEnded),
+      onError: (_) => downstreamEnded(),
+      onDone: downstreamEnded,
       cancelOnError: true,
     );
     upstream.listen(
       (message) {
+        if (!_webSockets.contains(downstream)) return;
         final current = _observation();
-        if (!_closed && current != null) {
-          connectionState!.reportStatus(current, 200);
+        if (current != null) {
+          connectionState!.reportStatus(current, HttpStatus.ok);
         }
-        downstream.add(message);
+        _forwardSocketMessage(downstream, message, downstreamEnded);
       },
-      onError: (_) => _upstreamEnded(upstream, downstream),
-      onDone: () => _upstreamEnded(upstream, downstream),
+      onError: (_) => upstreamEnded(),
+      onDone: upstreamEnded,
       cancelOnError: true,
     );
+    if (observation != null) {
+      connectionState!.reportStatus(observation, HttpStatus.ok);
+    }
+  }
+
+  void _forwardSocketMessage(
+    WebSocket target,
+    Object? message,
+    void Function() onTargetClosed,
+  ) {
+    // A status listener can retire the bridge while handling a frame.
+    if (!_webSockets.contains(target)) return;
+    if (target.readyState == WebSocket.open) {
+      try {
+        target.add(message);
+        return;
+      } on StateError catch (error) {
+        // The write sink can close before readyState reflects the closure.
+        if (error.message != 'StreamSink is closed') rethrow;
+      }
+    }
+    onTargetClosed();
   }
 
   void _upstreamEnded(WebSocket upstream, WebSocket downstream) {
     final observation = _observation();
-    if (!_closed &&
+    if (_webSockets.contains(downstream) &&
         downstream.readyState == WebSocket.open &&
         observation != null) {
       connectionState!.reportOffline(observation);
@@ -764,20 +791,28 @@ class WebPanelControllerBridge {
   }
 
   void _closeSocketPair(WebSocket source, WebSocket target) {
-    _webSockets
-      ..remove(source)
-      ..remove(target);
-    unawaited(target.close());
+    if (!_webSockets.remove(source)) return;
+    _webSockets.remove(target);
+    unawaited(_closeSocket(source));
+    unawaited(_closeSocket(target));
+  }
+
+  Future<void> _closeSocket(WebSocket socket) async {
+    try {
+      await socket.close();
+    } on IOException {
+      // A disconnected peer may no longer accept the close frame.
+    }
   }
 
   void close() {
     if (_closed) return;
     _closed = true;
-    _client.close(force: true);
     final sockets = List<WebSocket>.of(_webSockets);
     _webSockets.clear();
+    _client.close(force: true);
     for (final socket in sockets) {
-      unawaited(socket.close());
+      unawaited(_closeSocket(socket));
     }
   }
 

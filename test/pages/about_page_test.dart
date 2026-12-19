@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -65,6 +66,45 @@ void main() {
   tearDown(() {
     UpdateService.instance.availableUpdate.value = null;
   });
+
+  for (final (language, suffix, heading, titles) in [
+    ('zh_CN', 'zh', '协议与声明', ['使用须知', '免责声明', '隐私政策']),
+    (
+      'en',
+      'en',
+      'Legal documents',
+      ['Terms of Use', 'Disclaimer', 'Privacy Policy']
+    ),
+  ]) {
+    testWidgets(
+        'About groups and opens all bundled legal documents in $language',
+        (tester) async {
+      await _pumpAboutPage(tester, language);
+      expect(find.text(heading), findsOneWidget);
+      final card = find.byKey(const ValueKey('about_legal_documents'));
+      expect(card, findsOneWidget);
+      for (final (index, asset) in ['terms', 'disclaimer', 'privacy'].indexed) {
+        final title = find.text(titles[index]);
+        final link = find.descendant(of: card, matching: title);
+        await tester.ensureVisible(link);
+
+        final expectedBody = await tester.runAsync(() async {
+          await tester.tap(link);
+          await tester.pump();
+          return rootBundle.loadString('assets/onboarding/$asset.$suffix.md');
+        });
+        await tester.pumpAndSettle();
+
+        expect(find.descendant(of: find.byType(AppBar), matching: title),
+            findsOneWidget);
+        expect(
+            tester.widget<Markdown>(find.byType(Markdown)).data, expectedBody);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(card, findsOneWidget);
+      }
+    });
+  }
 
   testWidgets('iOS keeps update controls and a dedicated installation guide',
       (tester) async {
@@ -270,12 +310,12 @@ void main() {
     expect(toggle.value, isFalse);
   });
 
-  testWidgets('five app icon taps toggle only optional settings visibility',
+  testWidgets(
+      'developer settings stay visible with the five-tap gesture disabled',
       (tester) async {
     await _pumpAboutPage(tester, 'zh_CN');
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('show_floating_ball', true);
-    await prefs.setString('connections_tab_mode', 'native');
     expect(OptionalSettingsVisibility.read(prefs), isFalse);
     final icon = find.byKey(const ValueKey('about_app_icon'));
     final navigator = Navigator.of(tester.element(icon));
@@ -289,38 +329,26 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Future<void> checkOptionalRows({required bool visible}) async {
+    Future<void> checkOptionalRows() async {
       navigator.push(MaterialPageRoute<void>(
         builder: (_) => const DeveloperOptionsPage(),
       ));
       await tester.pumpAndSettle();
-      expect(find.text('显示主题悬浮球'), visible ? findsOneWidget : findsNothing);
-      expect(find.text('连接 Tab 内容'), visible ? findsOneWidget : findsNothing);
+      expect(find.text('显示主题悬浮球'), findsOneWidget);
+      expect(find.text('连接 Tab 内容'), findsNothing);
+      expect(find.text('Zashboard 面板更新'), findsOneWidget);
       expect(find.text('显示控制台按钮'), findsOneWidget);
       navigator.pop();
       await tester.pumpAndSettle();
     }
 
-    await checkOptionalRows(visible: false);
-    await tapIcon(4);
-    expect(OptionalSettingsVisibility.read(prefs), isFalse);
+    await checkOptionalRows();
+    await tapIcon(10);
     expect(banner, findsNothing);
-
-    await tapIcon(1);
-    expect(find.descendant(of: banner, matching: find.text('开启成功')),
-        findsOneWidget);
-    await prefs.reload();
-    expect(OptionalSettingsVisibility.read(prefs), isTrue);
-    await checkOptionalRows(visible: true);
-
-    await tapIcon(5);
-    expect(find.descendant(of: banner, matching: find.text('隐藏成功')),
-        findsOneWidget);
     await prefs.reload();
     expect(OptionalSettingsVisibility.read(prefs), isFalse);
     expect(prefs.getBool('show_floating_ball'), isTrue);
-    expect(prefs.getString('connections_tab_mode'), 'native');
-    await checkOptionalRows(visible: false);
+    await checkOptionalRows();
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
   });

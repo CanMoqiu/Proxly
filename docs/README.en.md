@@ -19,6 +19,7 @@ Download packages from [Releases](https://github.com/CanMoqiu/Proxly/releases). 
 | [Contributing](../CONTRIBUTING.en.md) | Development environment, [where new code belongs](../CONTRIBUTING.en.md#where-new-code-belongs), submissions, and bilingual documentation |
 | [Mobile builds](mobile-builds.en.md) | Actions, local builds, signing, and release verification |
 | [Dialog rules](popup-interactions.en.md) | Components, asynchronous results, and interaction constraints |
+| [Buttons, function icons, and component layout](ui-controls.en.md) | Shared controls, hit targets, alignment, and platform checks |
 | [Bundled fonts](../assets/fonts/README.en.md) | Provenance, licensing, and loading |
 | [iOS launch assets](../ios/Runner/Assets.xcassets/LaunchImage.imageset/README.en.md) | Creating and updating the icon PDF |
 

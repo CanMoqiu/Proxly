@@ -240,7 +240,12 @@ void main() {
     await pumpHome(tester, language: 'en', scale: 1.3);
     expect(find.textContaining('Cards are hidden'), findsOneWidget);
     void expectNoPressAnimation(Finder button) {
-      final style = tester.widget<TextButton>(button).style!;
+      final controls = find.descendant(
+        of: button,
+        matching: find.byType(TextButton),
+        matchRoot: true,
+      );
+      final style = tester.widget<TextButton>(controls).style!;
       expect(style.splashFactory, NoSplash.splashFactory);
       expect(style.overlayColor!.resolve({WidgetState.pressed}),
           Colors.transparent);

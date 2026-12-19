@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'app_buttons.dart';
 import '../l10n/app_locale.dart';
 import '../services/app_platform.dart';
 import '../services/app_version.dart';
@@ -178,30 +179,39 @@ class _UpdateDialogState extends State<UpdateDialog> {
               ]),
           actions: savedIpa != null
               ? [
-                  TextButton(
+                  AppActionButton(
+                    variant: AppButtonVariant.text,
                     onPressed: _busy ? null : _cancel,
                     child: Text(tr('完成')),
                   ),
-                  FilledButton(
+                  AppActionButton(
                     onPressed: _busy ? null : () => _shareIpa(savedIpa),
                     child: Text(tr('分享 IPA')),
                   ),
                 ]
               : _downloading
                   ? [
-                      TextButton(onPressed: _cancel, child: Text(tr('取消下载'))),
+                      AppActionButton(
+                          variant: AppButtonVariant.text,
+                          onPressed: _cancel,
+                          child: Text(tr('取消下载'))),
                     ]
                   : [
                       if (widget.autoTriggered) ...[
-                        TextButton(
+                        AppActionButton(
+                            variant: AppButtonVariant.text,
                             onPressed: _busy ? null : _disableAutomaticChecks,
                             child: Text(tr('关闭更新检测'))),
-                        TextButton(
+                        AppActionButton(
+                            variant: AppButtonVariant.text,
                             onPressed: _busy ? null : _skipVersion,
                             child: Text(tr('跳过此版本'))),
                       ] else
-                        TextButton(onPressed: _cancel, child: Text(tr('取消'))),
-                      FilledButton(
+                        AppActionButton(
+                            variant: AppButtonVariant.text,
+                            onPressed: _cancel,
+                            child: Text(tr('取消'))),
+                      AppActionButton(
                           onPressed: _busy ? null : _startDownload,
                           child:
                               Text(tr(AppPlatform.isIOS ? '下载 IPA' : '立即更新'))),

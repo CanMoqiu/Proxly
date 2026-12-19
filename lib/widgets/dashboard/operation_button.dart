@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../app_buttons.dart';
 import '../adaptive_ui.dart';
 import 'dashboard_button_style.dart';
 
@@ -35,11 +36,12 @@ class DashboardOperationButton extends StatelessWidget {
           )
         : DashboardButtonStyle.action;
 
-    return FilledButton.icon(
+    return AppActionButton(
+      variant: warning ? AppButtonVariant.danger : AppButtonVariant.primary,
       onPressed: enabled ? onTap : null,
       style: style,
       icon: Icon(icon, size: DashboardButtonStyle.iconSize),
-      label: AdaptiveSingleLineText(label),
+      child: AdaptiveSingleLineText(label),
     );
   }
 }

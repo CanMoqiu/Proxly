@@ -15,12 +15,14 @@ import '../../services/controller_connection_state.dart';
 import '../../services/openclash_restart_coordinator.dart';
 
 class DashboardStatus extends StatefulWidget {
+  final bool includeProviderTraffic;
   final bool active;
   final Widget Function(BuildContext, DashboardStatusCards) builder;
   final OpenClashRestartCoordinator? restartCoordinator;
 
   const DashboardStatus({
     super.key,
+    this.includeProviderTraffic = true,
     this.active = true,
     required this.builder,
     this.restartCoordinator,
@@ -269,8 +271,11 @@ class _DashboardStatusState extends State<DashboardStatus>
       }
 
       final generation = _connection.generation;
-      final snapshot =
-          await _dataHub.refresh(force: force, includeConnections: false);
+      final snapshot = await _dataHub.refresh(
+        force: force,
+        includeConnections: false,
+        includeProviders: widget.includeProviderTraffic,
+      );
       if (generation != _connection.generation || !_canApplySnapshot) return;
       _applyRealtimeSnapshot(snapshot);
     } catch (e) {

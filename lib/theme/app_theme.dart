@@ -1,5 +1,17 @@
 import 'package:flutter/material.dart';
 
+abstract final class AppControlLayout {
+  static const touchTarget = 48.0;
+  static const icon = 24.0;
+  static const compactIcon = 18.0;
+  static const rowIconBox = 36.0;
+  static const compactGap = 4.0;
+  static const inlineGap = 8.0;
+  static const rowGap = 12.0;
+  static const inset = 16.0;
+  static const sectionGap = 24.0;
+}
+
 @immutable
 class AppPalette extends ThemeExtension<AppPalette> {
   final Color pageBackground;
@@ -203,11 +215,13 @@ abstract final class AppTheme {
         ),
       ),
       listTileTheme: ListTileThemeData(
+        enableFeedback: false,
         textColor: palette.textPrimary,
         iconColor: palette.textSecondary,
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: ButtonStyle(
+          enableFeedback: false,
           backgroundColor: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.disabled)) {
               return primary.withValues(alpha: 0.42);
@@ -234,12 +248,14 @@ abstract final class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
+          enableFeedback: false,
           foregroundColor: primary,
           disabledForegroundColor: palette.textDisabled,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: ButtonStyle(
+          enableFeedback: false,
           foregroundColor: WidgetStateProperty.resolveWith((states) =>
               states.contains(WidgetState.disabled)
                   ? palette.textDisabled
@@ -250,6 +266,9 @@ abstract final class AppTheme {
                     : primary,
               )),
         ),
+      ),
+      iconButtonTheme: const IconButtonThemeData(
+        style: ButtonStyle(enableFeedback: false),
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {

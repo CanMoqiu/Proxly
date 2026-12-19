@@ -40,7 +40,19 @@ class DashboardLayoutStore extends ChangeNotifier {
     final revision = _revision;
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(preferenceKey);
-    if (_disposed || revision != _revision || raw == null) return;
+    if (_disposed || revision != _revision) return;
+    if (raw == null) {
+      if (_hidden.isEmpty &&
+          _orderedCards.isEmpty &&
+          listEquals(_order, DashboardCardId.values)) {
+        return;
+      }
+      _order = List.of(DashboardCardId.values);
+      _hidden = {};
+      _orderedCards = {};
+      notifyListeners();
+      return;
+    }
     try {
       final data = jsonDecode(raw);
       if (data is! Map || ![1, 2, 3].contains(data['version'])) return;

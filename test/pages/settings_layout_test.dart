@@ -9,6 +9,59 @@ import 'package:proxly/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets(
+      'saving PassWall keeps shared controller fields hidden by its form',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'app_language': 'en'});
+    final secrets = <String, String>{};
+    const channel =
+        MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map;
+      final key = args['key'] as String;
+      return switch (call.method) {
+        'write' => secrets[key] = args['value'] as String,
+        'read' => secrets[key],
+        'delete' => secrets.remove(key),
+        _ => null,
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final store = ConnectionSettingsStore.instance;
+    await store.saveController(
+      deviceName: 'Router',
+      host: 'router.local:9191',
+      token: 'controller-secret',
+      sshPassword: 'ssh-secret',
+      sshPort: 2222,
+      routerTool: RouterTool.passWall,
+    );
+    await AppLocaleController.instance.load();
+    await tester.pumpWidget(AppLocaleScope(
+      controller: AppLocaleController.instance,
+      child: const MaterialApp(home: SettingsPage()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('controller_port_field')), findsNothing);
+    expect(find.byKey(const ValueKey('controller_secret_field')), findsNothing);
+    await tester.enterText(
+        find.byKey(const ValueKey('controller_address_field')),
+        'new-router.local');
+    final save = find.widgetWithText(FilledButton, 'Save');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    final settings = await store.load();
+    expect(settings.host, 'new-router.local:9191');
+    expect(settings.token, 'controller-secret');
+    expect(settings.sshPassword, 'ssh-secret');
+    expect(settings.sshPort, 2222);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await store.clearConnectionData();
+  });
+
   testWidgets('settings starts filled and supplies defaults only on blur',
       (tester) async {
     SharedPreferences.setMockInitialValues({'app_language': 'en'});

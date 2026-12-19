@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'app_buttons.dart';
 import '../l10n/app_locale.dart';
 import '../main.dart';
 import '../services/app_platform.dart';
@@ -85,7 +86,7 @@ class _AppStartupState extends State<AppStartup> {
                                 textAlign: TextAlign.center,
                               ),
                               const SizedBox(height: 16),
-                              FilledButton(
+                              AppActionButton(
                                 onPressed: () => setState(() {
                                   _startup =
                                       (widget.initialize ?? _initialize)();

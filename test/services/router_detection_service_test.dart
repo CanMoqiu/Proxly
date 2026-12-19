@@ -6,6 +6,24 @@ import 'package:proxly/services/router_detection_service.dart';
 import 'package:proxly/services/router_tool.dart';
 
 void main() {
+  test('official sing-box identifies itself before the Meta compatibility flag',
+      () async {
+    final service = RouterDetectionService(
+      client: MockClient((request) async =>
+          http.Response('{"meta":true,"version":"sing-box 1.13.0"}', 200)),
+      ssh: (host, password, port, command) async =>
+          fail('Standalone sing-box must not probe UCI'),
+    );
+    final result = await service.detect(
+      host: 'localhost:9090',
+      token: '',
+      sshPassword: 'unused',
+      sshPort: 22,
+    );
+    expect(result.tool, RouterTool.singBox);
+    expect(result.core, ProxyCore.singBox);
+    expect(result.sshChecked, isFalse);
+  });
   test('Mihomo API alone does not imply OpenClash', () async {
     final service = RouterDetectionService(
         client: MockClient((request) async {

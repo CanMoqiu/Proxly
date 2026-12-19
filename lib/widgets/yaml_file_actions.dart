@@ -1,3 +1,4 @@
+import 'app_buttons.dart';
 import 'app_popup.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -30,14 +31,13 @@ class YamlFileActions {
           if (hasUnsavedChanges) tr('未保存的修改也会丢弃。'),
         ].join('\n\n')),
         actions: [
-          TextButton(
+          AppActionButton(
+              variant: AppButtonVariant.text,
               onPressed: () => AppPopup.close(context, false),
               child: Text(tr('取消'))),
-          FilledButton(
+          AppActionButton(
+              variant: AppButtonVariant.danger,
               onPressed: () => AppPopup.close(context, true),
-              style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError),
               child: Text(tr('删除'))),
         ],
       ),
@@ -75,10 +75,11 @@ class YamlFileActions {
                   title: Text(tr('覆盖已有配置？')),
                   content: Text(name),
                   actions: [
-                    TextButton(
+                    AppActionButton(
+                        variant: AppButtonVariant.text,
                         onPressed: () => AppPopup.close(context, false),
                         child: Text(tr('取消'))),
-                    FilledButton(
+                    AppActionButton(
                         onPressed: () => AppPopup.close(context, true),
                         child: Text(tr('覆盖'))),
                   ]));

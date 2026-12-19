@@ -10,10 +10,12 @@ class AppBottomNavigationBar extends StatelessWidget {
     super.key,
     required this.currentIndex,
     required this.onTap,
+    this.showProxyTabs = true,
   });
 
   final int currentIndex;
   final ValueChanged<int> onTap;
+  final bool showProxyTabs;
 
   @override
   Widget build(BuildContext context) {
@@ -26,21 +28,27 @@ class AppBottomNavigationBar extends StatelessWidget {
             kIsWeb ? InkRipple.splashFactory : InkSparkle.splashFactory,
       ),
       child: BottomNavigationBar(
+        enableFeedback: false,
         // Shifting moves the item while ink remains at the original tap position.
         type: BottomNavigationBarType.fixed,
         showUnselectedLabels: false,
         backgroundColor: palette.surface,
         unselectedItemColor: palette.textSecondary,
         selectedItemColor: theme.colorScheme.primary,
-        currentIndex: currentIndex,
-        onTap: onTap,
+        currentIndex:
+            showProxyTabs ? currentIndex : (currentIndex == 3 ? 1 : 0),
+        onTap: (index) => onTap(showProxyTabs || index == 0 ? index : 3),
         items: [
           BottomNavigationBarItem(
               icon: const Icon(Icons.home_rounded), label: tr('首页')),
-          BottomNavigationBarItem(
-              icon: _navigationIcon('assets/icons/proxy.svg'), label: tr('代理')),
-          BottomNavigationBarItem(
-              icon: _navigationIcon('assets/icons/link.svg'), label: tr('连接')),
+          if (showProxyTabs)
+            BottomNavigationBarItem(
+                icon: _navigationIcon('assets/icons/proxy.svg'),
+                label: tr('代理')),
+          if (showProxyTabs)
+            BottomNavigationBarItem(
+                icon: _navigationIcon('assets/icons/link.svg'),
+                label: tr('连接')),
           BottomNavigationBarItem(
               icon: const Icon(Icons.settings_rounded), label: tr('设置')),
         ],

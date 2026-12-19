@@ -1,3 +1,4 @@
+import '../widgets/app_buttons.dart';
 import '../widgets/app_popup.dart';
 import 'dart:async';
 import 'dart:collection';
@@ -318,15 +319,17 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
         title: Text(tr('保存修改？')),
         content: Text(tr('当前 YAML 配置有未保存修改，继续前要保存吗？')),
         actions: [
-          TextButton(
+          AppActionButton(
+            variant: AppButtonVariant.text,
             onPressed: () => AppPopup.close(context, _ExitChoice.cancel),
             child: Text(tr('继续编辑')),
           ),
-          TextButton(
+          AppActionButton(
+            variant: AppButtonVariant.text,
             onPressed: () => AppPopup.close(context, _ExitChoice.discard),
             child: Text(tr('放弃修改')),
           ),
-          FilledButton(
+          AppActionButton(
             onPressed: () => AppPopup.close(context, _ExitChoice.save),
             child: Text(tr('保存并继续')),
           ),
@@ -560,14 +563,16 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
           ),
           elevation: 0,
           scrolledUnderElevation: 0,
-          leading: IconButton(
+          leading: AppIconButton(
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
             icon: const Icon(
               Icons.arrow_back_rounded,
               color: _YamlEditorSurface._text,
             ),
             onPressed: _handleExit,
           ),
-          title: TextButton(
+          title: AppActionButton(
+            variant: AppButtonVariant.text,
             key: const ValueKey('yaml_editor_file_picker'),
             onPressed: _loading || _saving || _managing ? null : _chooseFile,
             child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -592,7 +597,7 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
               enabled: _fileLoaded && !_managing,
               onSave: _saveFile,
             ),
-            IconButton(
+            AppIconButton(
               key: const ValueKey('yaml_editor_file_actions'),
               tooltip: tr('文件管理'),
               icon: const Icon(Icons.more_vert_rounded),
@@ -762,7 +767,7 @@ class YamlEditorSaveButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final canSave = dirty && !loading && !saving && enabled;
-    return IconButton(
+    return AppIconButton(
       key: const ValueKey('yaml_editor_save'),
       tooltip: tr('保存'),
       icon: saving
@@ -2117,7 +2122,7 @@ class _EditorTextKey extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Material(
           color: Colors.transparent,
-          child: InkWell(
+          child: AppInkWell(
             canRequestFocus: false,
             onTap: enabled ? onPressed : null,
             borderRadius: BorderRadius.circular(4),
@@ -2282,13 +2287,13 @@ class _InfoBanner extends StatelessWidget {
           ),
           if (actionLabel != null && onAction != null) ...[
             const SizedBox(width: 10),
-            TextButton(
+            AppActionButton(
+              variant: AppButtonVariant.text,
               onPressed: onAction,
               style: TextButton.styleFrom(
                 foregroundColor: color,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(0, 32),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                minimumSize: const Size(0, AppControlLayout.touchTarget),
               ),
               child: AdaptiveSingleLineText(tr(actionLabel!)),
             ),

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_secure_storage.dart';
 import 'app_platform.dart';
+import 'clash_host_validator.dart';
 import 'router_tool.dart';
 
 part 'connection_profiles.dart';
@@ -47,6 +48,13 @@ enum ConnectionSettingsChange {
   sshPassword,
   reset
 }
+
+typedef ImportedDevice = ({
+  String name,
+  String host,
+  int sshPort,
+  RouterTool routerTool,
+});
 
 class ConnectionSettingsStore extends ChangeNotifier {
   ConnectionSettingsStore._();
@@ -186,6 +194,123 @@ class ConnectionSettingsStore extends ChangeNotifier {
         return List.unmodifiable(catalog.devices);
       });
 
+  Future<void> importDevices(
+    List<ImportedDevice> devices, {
+    ({String name, ConnectionSettings settings})? initialDevice,
+  }) =>
+      _serializeControllerWrite(() async {
+        if (devices.isEmpty && initialDevice == null) return;
+        final prefs = await SharedPreferences.getInstance();
+        final catalog = await _initializeProfiles(prefs);
+        await _changeConnection(() async {
+          final previous = catalog.active;
+          final importedNames = {
+            for (final device in devices) device.name.toLowerCase()
+          };
+          final known = {
+            for (final profile in catalog.devices)
+              profile.name.toLowerCase(): profile,
+          };
+          final added = <DeviceProfile>[];
+          final initialSettings = initialDevice?.settings;
+          final initialId = initialSettings?.deviceId;
+          if (initialDevice != null && initialSettings != null) {
+            if (initialId == null ||
+                (previous != null && previous.id != initialId)) {
+              throw StateError('An active device already exists');
+            }
+            if (initialSettings.host.isEmpty ||
+                initialSettings.sshPort < 1 ||
+                initialSettings.sshPort > 65535) {
+              throw ArgumentError('Invalid device endpoint');
+            }
+            final name =
+                _validatedDeviceName(catalog, initialDevice.name, initialId);
+            final profile = DeviceProfile._(
+              id: initialId,
+              name: name,
+              host: initialSettings.host,
+              sshPort: initialSettings.sshPort,
+              routerTool: initialSettings.routerTool,
+              core: initialSettings.core,
+              selectionPending: false,
+              toolConfirmed: true,
+              credentialsKey: 'proxly_device_credentials_${_newId()}',
+            );
+            if (previous != null) known.remove(previous.name.toLowerCase());
+            known[name.toLowerCase()] = profile;
+            added.add(profile);
+          }
+          for (final device in devices) {
+            var name = device.name;
+            var suffix = 2;
+            var match = known[name.toLowerCase()];
+            while (match != null &&
+                (ClashHostValidator.fromFields(match.host, '')
+                            .address
+                            .toLowerCase() !=
+                        device.host.toLowerCase() ||
+                    match.sshPort != device.sshPort)) {
+              do {
+                name = '${device.name} (${suffix++})';
+              } while (importedNames.contains(name.toLowerCase()));
+              match = known[name.toLowerCase()];
+            }
+            if (match != null) continue;
+            final profile = DeviceProfile._(
+              id: _newId(),
+              name: name,
+              host: device.host,
+              sshPort: device.sshPort,
+              routerTool: device.routerTool,
+              core: ProxyCore.unknown,
+              selectionPending: false,
+              toolConfirmed: true,
+              credentialsKey: 'proxly_device_credentials_${_newId()}',
+            );
+            added.add(profile);
+            known[name.toLowerCase()] = profile;
+          }
+          if (added.isEmpty) return;
+          final updated = _DeviceCatalog(
+            [
+              ...catalog.devices.where((device) => device.id != initialId),
+              ...added,
+            ],
+            catalog.activeId ?? added.first.id,
+          );
+          try {
+            for (final profile in added) {
+              final settings = profile.id == initialId ? initialSettings : null;
+              await AppSecureStorage.write(
+                profile.credentialsKey,
+                jsonEncode({
+                  'token': settings?.token ?? '',
+                  'sshPassword': settings?.sshPassword ?? '',
+                }),
+                preserveOnError: true,
+              );
+            }
+            await updated.write(prefs);
+          } catch (_) {
+            final savedCatalog = _DeviceCatalog.read(prefs);
+            for (final profile in added) {
+              if (savedCatalog?.find(profile.id) == null) {
+                await _discardCredential(profile.credentialsKey);
+              }
+            }
+            rethrow;
+          }
+          activeDevice = updated.active;
+          if (initialDevice != null && previous != null) {
+            await _discardCredential(previous.credentialsKey);
+          }
+          if (catalog.activeId == null || initialDevice != null) {
+            _notify(ConnectionSettingsChange.device);
+          }
+        });
+      });
+
   Future<ConnectionSettings> loadDevice(String id) =>
       _serializeControllerWrite(() async {
         final catalog =
@@ -197,6 +322,7 @@ class ConnectionSettingsStore extends ChangeNotifier {
 
   Future<DeviceProfile> saveDevice({
     String? id,
+    String? newDeviceId,
     required String name,
     required String host,
     required String token,
@@ -211,13 +337,18 @@ class ConnectionSettingsStore extends ChangeNotifier {
         if (id != null && old == null) {
           throw StateError('Device no longer exists');
         }
+        if (id == null &&
+            newDeviceId != null &&
+            catalog.find(newDeviceId) != null) {
+          throw StateError('Device ID is already in use');
+        }
         final label = _validatedDeviceName(catalog, name, id);
         final sameTarget =
             old != null && old.host == host && old.sshPort == sshPort;
         Future<DeviceProfile> save() => _storeProfile(
               prefs,
               catalog,
-              id: id,
+              id: id ?? newDeviceId,
               name: label,
               host: host,
               token: token,

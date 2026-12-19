@@ -4,13 +4,17 @@
 
 ## Connection setup
 
-On first launch, enter the controller address and secret. Use a LAN IP, `.local` or `.lan` domain, or LAN hostname. The default controller port is `9090`. A blank device name uses the controller address and port. Enter the same `secret` as on the controller. Select **Test connection** to check API access.
+On first launch, set your preferences, then enter the controller address and secret. If you have a Proxly JSON backup, import it on the Preferences page. Setup fills in the device details. Enter the device credentials and select **Finish setup** to save.
+
+Use a LAN IP, `.local` or `.lan` domain, or LAN hostname. The default controller port is `9090`. A blank device name uses the controller address and port. Enter the same `secret` as on the controller. Select **Test connection** to check API access.
 
 For OpenClash or Nikki configuration management, quick settings, and restart, also enter the SSH password. The account is `root`; the default port is `22` and can be changed. Verify the host fingerprint shown on the first SSH connection before accepting it.
 
-Select **Continue** to detect the proxy software and core. You can choose **Proxy backend** manually in the connection form or save the device and connect later. When detection is inconclusive, the app keeps any confirmed backend. New devices can use Mihomo generic configuration.
+Select **Finish setup** to detect the proxy software and core. You can choose **Proxy backend** manually in the connection form or save the device and connect later. When detection is inconclusive, the app keeps any confirmed backend. New devices can use Mihomo generic configuration.
 
 A backend you select and save in Settings takes priority. Automatic detection resumes on cold launch or after at least five minutes in the background. Brief interruptions preserve the manual selection. A confirmation prompt appears only on Home when the controller is reachable.
+
+Backends share the address, ports, and credentials for a given device. Changing backends keeps those entries. The device stores fields its current backend does not use. Fields with no saved value start empty.
 
 ### Managing multiple devices
 
@@ -35,9 +39,11 @@ Use **Clear Fake IP cache** under **Runtime actions** if stale mappings affect d
 
 ## Optional settings
 
-Advanced options hides **Connections tab content** and **Show floating theme button** by default. Tap the app icon on About five times to show these options. Tap it five more times to hide them. Saved preferences remain active.
+**Show floating theme button** is visible in Advanced options. Its switch controls whether the button appears. The five-tap gesture on the About icon is temporarily disabled.
 
-While these options are visible, restarting OpenClash manually from **Runtime actions** clears its runtime log first. The confirmation dialog shows this behavior. If clearing the log fails, the service keeps running.
+From **Advanced options**, export app preferences, the home layout, and controller profiles to a JSON file. Importing the file applies those preferences and adds missing devices. Controller tokens, SSH passwords, and SSH trust records stay on their original device. Enter credentials again for newly added devices.
+
+When developer mode was already enabled, manually restarting OpenClash from **Runtime actions** prompts to clear its runtime log before restarting. If clearing the log fails, the service keeps running.
 
 ## Adapter support
 
@@ -51,9 +57,18 @@ While these options are visible, restarting OpenClash manually from **Runtime ac
 
 Software without a dedicated adapter uses Mihomo generic configuration. Software and core are displayed separately; a Mihomo core does not imply OpenClash management.
 
+### sing-box
+
+Enable [`experimental.clash_api`](https://sing-box.sagernet.org/en/docs/configuration/experimental/clash-api/) in the sing-box JSON configuration. Use a listen address that Proxly can reach and set an API secret. Manual selection is temporarily disabled. Home still shows runtime information for devices recognized as sing-box, and the bottom bar shows Home and Settings. Manage the JSON file and process on the sing-box host.
+
+### PassWall
+
+Manual selection of [PassWall](https://github.com/Openwrt-Passwall/openwrt-passwall) is temporarily disabled. Existing PassWall profiles still connect using the router address and SSH credentials. Verify the host fingerprint on first connection. Home shows default proxy status and the configured default node, and can restart an enabled PassWall service. Use LuCI to edit nodes, subscriptions, and access control.
+
 ### Nikki
 
 - TCP/UDP handling uses combinations of Redirect, TPROXY, and TUN as presets.
+- The Proxy tab connects to Nikki's Mihomo through Zashboard for switching nodes and viewing rules. The Current configuration and Quick settings cards and the restart action on Home continue to use Nikki's OpenWrt configuration and service.
 - Mainland bypass enables mainland IPv4 and IPv6 bypass together; Off disables both. If their current values differ, either choice sets them to the same value.
 - Core-only mode hides quick settings. With mixin-file overrides, only area bypass remains available.
 - Local profiles use `/etc/nikki/profiles`. Subscription caches under `/etc/nikki/subscriptions` are read-only; upload and activate a local profile to modify the content. The generated `/etc/nikki/run/config.yaml` is not an editing target.

@@ -4,6 +4,8 @@ import '../../services/connection_settings_store.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../adaptive_ui.dart';
+import '../app_buttons.dart';
+import '../../theme/app_theme.dart';
 
 class HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
   final bool showConsoleButton;
@@ -133,7 +135,7 @@ class HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
                         height: kToolbarHeight,
                         child: Tooltip(
                           message: tr('控制台'),
-                          child: _DashboardButton(
+                          child: DashboardConsoleButton(
                             key: const ValueKey('home_console_button'),
                             color: foregroundColor,
                             onTap: onConsolePressed,
@@ -155,17 +157,18 @@ class HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-class _DashboardButton extends StatefulWidget {
+class DashboardConsoleButton extends StatefulWidget {
   final VoidCallback onTap;
   final Color color;
 
-  const _DashboardButton({super.key, required this.onTap, required this.color});
+  const DashboardConsoleButton(
+      {super.key, required this.onTap, required this.color});
 
   @override
-  State<_DashboardButton> createState() => _DashboardButtonState();
+  State<DashboardConsoleButton> createState() => _DashboardConsoleButtonState();
 }
 
-class _DashboardButtonState extends State<_DashboardButton>
+class _DashboardConsoleButtonState extends State<DashboardConsoleButton>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
@@ -186,23 +189,33 @@ class _DashboardButtonState extends State<_DashboardButton>
   @override
   Widget build(BuildContext context) {
     AppLocaleScope.watch(context);
-    return GestureDetector(
-      onTapDown: (_) => _controller.forward(),
-      onTapUp: (_) {
-        _controller.reverse();
-        widget.onTap();
-      },
-      onTapCancel: () => _controller.reverse(),
-      behavior: HitTestBehavior.opaque,
-      child: Center(
-        child: ScaleTransition(
-          scale: _scale,
-          child: SvgPicture.asset(
-            'assets/icons/console.svg',
-            colorFilter: ColorFilter.mode(widget.color, BlendMode.srcIn),
-            width: 22,
-            height: 22,
-            semanticsLabel: 'Zashboard',
+    return Material(
+      type: MaterialType.transparency,
+      child: AppInkWell(
+        onTap: widget.onTap,
+        onHighlightChanged: (pressed) {
+          if (pressed) {
+            _controller.forward();
+          } else {
+            _controller.reverse();
+          }
+        },
+        showPressFeedback: false,
+        child: Center(
+          child: ScaleTransition(
+            scale: _scale,
+            child: SizedBox.square(
+              dimension: AppControlLayout.icon,
+              child: Center(
+                child: SvgPicture.asset(
+                  'assets/icons/console.svg',
+                  colorFilter: ColorFilter.mode(widget.color, BlendMode.srcIn),
+                  width: 22,
+                  height: 22,
+                  excludeFromSemantics: true,
+                ),
+              ),
+            ),
           ),
         ),
       ),

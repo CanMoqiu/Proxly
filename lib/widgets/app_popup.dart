@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../core/text/option_label_order.dart';
+import '../theme/app_theme.dart';
+
 /// Owns presentation only; callers retain operation and authentication state.
 abstract final class AppPopup {
   static final Set<Object> _presenting = {};
@@ -140,17 +143,22 @@ class AppOptionsSheet<T> extends StatelessWidget {
   final String? description;
   final List<AppSheetOption<T>> options;
   final T? selectedValue;
+  final bool sortByLabel;
 
   const AppOptionsSheet(
       {super.key,
       required this.title,
       required this.options,
       this.description,
-      this.selectedValue});
+      this.selectedValue,
+      this.sortByLabel = false});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final orderedOptions = sortByLabel
+        ? sortOptionsByLabel(options, (option) => option.label)
+        : options;
     return SafeArea(
         top: false,
         child: Padding(
@@ -179,13 +187,15 @@ class AppOptionsSheet<T> extends StatelessWidget {
                   shrinkWrap: true,
                   padding: const EdgeInsets.only(bottom: 12),
                   children: [
-                    for (final option in options) ...[
+                    for (final option in orderedOptions) ...[
                       if (option.destructive)
                         const Divider(indent: 20, endIndent: 20),
                       AppSheetOptionTile(
                         label: option.label,
                         subtitle: option.subtitle,
                         leading: option.icon == null ? null : Icon(option.icon),
+                        trailing: const SizedBox.square(
+                            dimension: AppControlLayout.icon),
                         selected: selectedValue == option.value,
                         destructive: option.destructive,
                         onTap: option.enabled
@@ -206,32 +216,61 @@ class AppSheetOptionTile extends StatelessWidget {
     required this.label,
     this.subtitle,
     this.leading,
+    this.trailing,
     this.selected = false,
     this.destructive = false,
+    this.loading = false,
     this.onTap,
   });
 
   final String label;
   final String? subtitle;
   final Widget? leading;
+  final Widget? trailing;
   final bool selected;
   final bool destructive;
+  final bool loading;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final color = destructive ? Theme.of(context).colorScheme.error : null;
+    final tap = loading ? null : onTap;
+    final color = tap == null
+        ? AppPalette.of(context).textDisabled
+        : destructive
+            ? Theme.of(context).colorScheme.error
+            : null;
     return ListTile(
+      enableFeedback: false,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-      enabled: onTap != null,
+      minTileHeight: AppControlLayout.touchTarget,
+      minLeadingWidth: AppControlLayout.icon,
+      horizontalTitleGap: AppControlLayout.rowGap,
+      enabled: tap != null,
       selected: selected,
       textColor: color,
       iconColor: color,
+      selectedColor: tap == null ? color : null,
       leading: leading,
       title: Text(label),
       subtitle: subtitle == null ? null : Text(subtitle!),
-      trailing: selected ? const Icon(Icons.check_rounded) : null,
-      onTap: onTap,
+      trailing: loading
+          ? TickerMode(
+              enabled: ModalRoute.isCurrentOf(context) ?? true,
+              child: const SizedBox.square(
+                dimension: AppControlLayout.icon,
+                child: Center(
+                  child: SizedBox.square(
+                    dimension: AppControlLayout.compactIcon,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              ),
+            )
+          : selected
+              ? const Icon(Icons.check_rounded)
+              : trailing,
+      onTap: tap,
     );
   }
 }

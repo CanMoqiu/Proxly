@@ -85,6 +85,56 @@ void main() {
     expect(state.phase, ControllerConnectionPhase.offline);
   });
 
+  test('retiring a WebSocket bridge drops traffic already being forwarded',
+      () async {
+    const deadline = Duration(seconds: 3);
+    final state = ControllerConnectionState();
+    addTearDown(state.dispose);
+    final online = Completer<void>();
+    state.addListener(() {
+      if (state.phase == ControllerConnectionPhase.online &&
+          !online.isCompleted) {
+        online.complete();
+      }
+    });
+    final accepted = Completer<WebSocket>();
+    final upstreamEnded = Completer<void>();
+    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    upstream.listen((request) async {
+      final socket = await WebSocketTransformer.upgrade(request);
+      socket.listen((_) {}, onDone: upstreamEnded.complete);
+      accepted.complete(socket);
+    });
+    addTearDown(() => upstream.close(force: true));
+    final bridge = WebPanelControllerBridge(
+      hostname: '127.0.0.1',
+      port: upstream.port,
+      token: '',
+      connectionState: state,
+    );
+    final server =
+        AssetHttpServer('assets/web_panel', controllerBridge: bridge);
+    await server.start();
+    addTearDown(server.close);
+    final downstream = await WebSocket.connect(
+      'ws://127.0.0.1:${server.port}${bridge.secondaryPath}/traffic',
+    );
+    final messages = downstream.toList();
+    final upstreamSocket = await accepted.future.timeout(deadline);
+    await online.future.timeout(deadline);
+    state.reportOffline(state.observe());
+    state.addListener(() {
+      if (state.phase == ControllerConnectionPhase.online) bridge.close();
+    });
+
+    upstreamSocket.add('in flight');
+    upstreamSocket.add('queued');
+
+    expect(await messages.timeout(deadline), isEmpty);
+    await upstreamEnded.future.timeout(deadline);
+    expect(state.phase, ControllerConnectionPhase.online);
+  });
+
   test('gzip upstream bytes are decoded exactly once by the browser client',
       () async {
     const payload = '{"version":"test-gzip"}';

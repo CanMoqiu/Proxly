@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:proxly/widgets/app_buttons.dart';
 import 'package:proxly/l10n/app_locale.dart';
 import 'package:proxly/pages/clash_config_editor_page.dart';
 import 'package:proxly/widgets/yaml_file_dialogs.dart';
@@ -609,7 +610,7 @@ tail: true''');
       await tester.pumpAndSettle();
       expect(
           tester
-              .widget<IconButton>(
+              .widget<AppIconButton>(
                 find.byKey(const ValueKey('yaml_editor_save')),
               )
               .onPressed,
@@ -642,7 +643,7 @@ tail: true''');
     await tester.pump();
     expect(
         tester
-            .widget<IconButton>(
+            .widget<AppIconButton>(
               find.byKey(const ValueKey('yaml_editor_save')),
             )
             .onPressed,
@@ -657,7 +658,7 @@ tail: true''');
     expect(controller.text, 'mode: rule\n');
     expect(
         tester
-            .widget<IconButton>(
+            .widget<AppIconButton>(
               find.byKey(const ValueKey('yaml_editor_save')),
             )
             .onPressed,
@@ -684,7 +685,7 @@ tail: true''');
     expect(tester.widget<CodeEditor>(find.byType(CodeEditor)).readOnly, isTrue);
     expect(
         tester
-            .widget<IconButton>(
+            .widget<AppIconButton>(
               find.byKey(const ValueKey('yaml_editor_save')),
             )
             .onPressed,
@@ -999,7 +1000,7 @@ tail: true''');
     expect(find.text('Encoding: UTF-8'), findsOneWidget);
     expect(
       tester
-          .widget<IconButton>(
+          .widget<AppIconButton>(
             find.byKey(const ValueKey('yaml_editor_save')),
           )
           .onPressed,
@@ -1026,7 +1027,7 @@ tail: true''');
     expect(find.byKey(const ValueKey('yaml_editor_saving')), findsOneWidget);
     expect(
       tester
-          .widget<IconButton>(
+          .widget<AppIconButton>(
             find.byKey(const ValueKey('yaml_editor_save')),
           )
           .onPressed,

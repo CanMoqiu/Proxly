@@ -1,0 +1,196 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:proxly/core/proxy_backends/native_proxy_adapter.dart';
+import 'package:proxly/core/proxy_backends/passwall_adapter.dart';
+import 'package:proxly/services/connection_settings_store.dart';
+import 'package:proxly/services/router_tool.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final store = ConnectionSettingsStore.instance;
+  const channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final credentials = <String, String>{};
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    credentials.clear();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final key = (call.arguments as Map)['key'] as String;
+      if (call.method == 'read') return credentials[key];
+      if (call.method == 'write') {
+        credentials[key] = (call.arguments as Map)['value'] as String;
+      }
+      return null;
+    });
+  });
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  Future<int> connect(RouterTool tool) async {
+    await store.saveDevice(
+      name: 'Router',
+      host: 'router.local:9090',
+      token: 'test',
+      sshPassword: '',
+      sshPort: 22,
+      routerTool: tool,
+    );
+    return store.deviceGeneration;
+  }
+
+  test('sing-box switches only modes advertised by this device', () async {
+    final generation = await connect(RouterTool.singBox);
+    var mode = 'Rule';
+    var writes = 0;
+    final adapter = SingBoxProxyAdapter(
+        clientFactory: () => MockClient(
+              (request) async {
+                expect(request.followRedirects, isFalse);
+                expect(request.headers['Authorization'], 'Bearer test');
+                switch ((request.method, request.url.path)) {
+                  case ('GET', '/version'):
+                    return _response(
+                        {'meta': true, 'version': 'sing-box 1.13.0'});
+                  case ('GET', '/configs'):
+                    return _response({
+                      'mode': mode,
+                      'mode-list': ['Rule', 'Work']
+                    });
+                  case ('GET', '/proxies'):
+                    return _response({
+                      'proxies': {
+                        for (final group in ['Zulu', 'Alpha'])
+                          group: {
+                            'type': 'Selector',
+                            'now': 'Z10',
+                            'all': ['Z10', 'A1', '广州', '北京'],
+                          },
+                      },
+                    });
+                  case ('PATCH', '/configs'):
+                    writes++;
+                    mode = (jsonDecode(request.body) as Map)['mode'] as String;
+                    return http.Response('', 204);
+                  default:
+                    fail('Unexpected request ${request.url.path}');
+                }
+              },
+            ));
+    final status = await adapter.load(generation);
+    expect(status.modes, ['Rule', 'Work']);
+    expect(status.groups.map((group) => group.name), ['Zulu', 'Alpha']);
+    expect(status.groups.first.choices, ['Z10', 'A1', '广州', '北京']);
+    await expectLater(adapter.setMode(generation, 'Direct'), throwsStateError);
+    expect(writes, 0);
+    await adapter.setMode(generation, 'Work');
+    expect(writes, 1);
+    expect(mode, 'Work');
+  });
+
+  test('Nikki switches its selector and checks the reported choice', () async {
+    final generation = await connect(RouterTool.nikki);
+    var selected = 'A';
+    final adapter = NikkiProxyAdapter(
+        clientFactory: () => MockClient(
+              (request) async {
+                if (request.url.path == '/version') {
+                  return _response({'meta': true, 'version': 'v1.19.0'});
+                }
+                if (request.method == 'PUT') {
+                  expect(request.url.pathSegments, ['proxies', '代理/测速']);
+                  expect(jsonDecode(request.body), {'name': 'B'});
+                  selected = 'B';
+                  return http.Response('', 204);
+                }
+                expect(request.url.path, '/proxies');
+                return _response({
+                  'proxies': {
+                    '代理/测速': {
+                      'type': 'Selector',
+                      'now': selected,
+                      'all': ['A', 'B'],
+                    },
+                    'Automatic': {
+                      'type': 'URLTest',
+                      'now': 'A',
+                      'all': ['A', 'B'],
+                    },
+                  },
+                });
+              },
+            ));
+    expect((await adapter.load(generation)).groups.single.selected, 'A');
+    await adapter.select(generation, '代理/测速', 'B');
+    expect((await adapter.load(generation)).groups.single.selected, 'B');
+  });
+
+  test('PassWall status distinguishes enabled from a running default proxy',
+      () {
+    final status = PassWallStatus.parse(
+        'enabled=1\nrunning=0\nnode=Main = test\ncore=Xray\n');
+    expect(status.enabled, isTrue);
+    expect(status.running, isFalse);
+    expect(status.node, 'Main = test');
+    expect(status.core, 'Xray');
+    expect(() => PassWallStatus.parse('enabled=1'), throwsFormatException);
+    expect(RouterTool.passWall.supportsClashApi, isFalse);
+    expect(RouterTool.nikki.supportsSshManagement, isTrue);
+    expect(RouterTool.singBox.supportsSshManagement, isFalse);
+  });
+
+  test('Nikki uses the declared group order ahead of API map order', () async {
+    final generation = await connect(RouterTool.nikki);
+    var exposeOrder = true;
+    final adapter = NikkiProxyAdapter(
+      clientFactory: () => MockClient((request) async {
+        switch (request.url.path) {
+          case '/version':
+            return _response({'meta': true, 'version': 'v1.19.0'});
+          case '/proxies':
+            return _response({
+              'proxies': {
+                for (final group in ['Alpha', 'GLOBAL', 'Zulu'])
+                  group: {
+                    'type': 'Selector',
+                    'now': 'Node2',
+                    'all': ['Node2', 'Node1'],
+                  },
+              },
+            });
+          case '/providers/proxies/default':
+            return exposeOrder
+                ? _response({
+                    'proxies': [
+                      {'name': 'DIRECT'},
+                      {'name': 'Zulu'},
+                      {'name': 'Alpha'},
+                    ],
+                  })
+                : http.Response('', 404);
+          default:
+            fail('Unexpected request ${request.url.path}');
+        }
+      }),
+    );
+    final ordered = await adapter.load(generation);
+    expect(
+        ordered.groups.map((group) => group.name), ['Zulu', 'Alpha', 'GLOBAL']);
+    expect(ordered.groups.first.choices, ['Node2', 'Node1']);
+    exposeOrder = false;
+    final fallback = await adapter.load(generation);
+    expect(fallback.groups.map((group) => group.name),
+        ['Alpha', 'GLOBAL', 'Zulu']);
+  });
+}
+
+http.Response _response(Map<String, Object?> data) => http.Response.bytes(
+      utf8.encode(jsonEncode(data)),
+      200,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );

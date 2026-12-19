@@ -6,6 +6,34 @@ import 'package:proxly/theme/app_theme.dart';
 import 'package:proxly/widgets/app_bottom_navigation_bar.dart';
 
 void main() {
+  testWidgets('the PassWall bar preserves the settings tab index',
+      (tester) async {
+    var selected = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: StatefulBuilder(
+        builder: (context, setState) => Scaffold(
+          bottomNavigationBar: AppBottomNavigationBar(
+            currentIndex: selected,
+            showProxyTabs: false,
+            onTap: (index) => setState(() => selected = index),
+          ),
+        ),
+      ),
+    ));
+
+    final bar = find.byType(BottomNavigationBar);
+    expect(tester.widget<BottomNavigationBar>(bar).items, hasLength(2));
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pumpAndSettle();
+    expect(selected, 3);
+    expect(tester.widget<BottomNavigationBar>(bar).currentIndex, 1);
+
+    await tester.tap(find.byIcon(Icons.home_rounded));
+    await tester.pumpAndSettle();
+    expect(selected, 0);
+    expect(tester.widget<BottomNavigationBar>(bar).currentIndex, 0);
+  });
+
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     for (final dark in [false, true]) {
       testWidgets(

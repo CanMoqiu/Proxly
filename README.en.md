@@ -27,7 +27,7 @@ Go to **Settings → Controller settings** to add or switch devices, or edit the
 | --- | --- |
 | Home | Active device, runtime status, software and core versions, traffic, connection overview, and subscription usage. Reorder, hide, or restore cards |
 | Proxies and rules | Bundled Zashboard for proxy and group selection, rule inspection, and a standalone console |
-| Connections | Native list or web panel; web Connections uses cards on phones and tablets with automatically saved content customization |
+| Connections | Bundled Zashboard displays cards on phones and tablets and saves content customization automatically |
 | Quick settings | Adjust proxy mode, DNS, traffic handling, bypass, and other supported settings |
 | Configuration | Switch, edit, upload, rename, export, and delete supported YAML files |
 | Maintenance and updates | Restart proxy services, flush DNS caches, close connections, and update the app or dashboard. iOS can download update IPAs to Files |

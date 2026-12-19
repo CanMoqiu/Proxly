@@ -1,3 +1,4 @@
+import 'app_buttons.dart';
 import 'app_popup.dart';
 import 'package:flutter/material.dart';
 
@@ -38,10 +39,11 @@ class SftpSupportNotice extends StatelessWidget {
                   ],
                 )),
                 actions: [
-                  TextButton(
+                  AppActionButton(
+                      variant: AppButtonVariant.text,
                       onPressed: () => AppPopup.close(context, false),
                       child: Text(tr('取消'))),
-                  FilledButton(
+                  AppActionButton(
                       onPressed: () => AppPopup.close(context, true),
                       child: Text(tr('确认安装'))),
                 ],
@@ -67,10 +69,12 @@ class SftpSupportNotice extends StatelessWidget {
                 ],
                 Wrap(spacing: 8, children: [
                   if (issue.canInstall)
-                    TextButton(
+                    AppActionButton(
+                        variant: AppButtonVariant.text,
                         onPressed: busy ? null : onInstall,
                         child: Text(tr('安装 SFTP 组件'))),
-                  TextButton(
+                  AppActionButton(
+                      variant: AppButtonVariant.text,
                       onPressed: busy ? null : onRetry,
                       child: Text(tr('重新检测'))),
                 ]),

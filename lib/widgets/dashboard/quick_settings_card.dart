@@ -53,6 +53,7 @@ class OpenClashQuickSettingsCard extends StatelessWidget {
           RouterTool.openClash => true,
           RouterTool.nikki => key != OpenClashQuickSettingKey.streamUnlock,
           RouterTool.generic => key == OpenClashQuickSettingKey.proxyMode,
+          RouterTool.singBox || RouterTool.passWall => false,
         };
     bool hasFollowing(OpenClashQuickSettingKey key) =>
         OpenClashQuickSettingKey.values.skip(key.index + 1).any(supports);

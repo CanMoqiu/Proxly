@@ -19,8 +19,7 @@ void main() {
     session.notifyListeners();
   });
 
-  testWidgets(
-      'language precedes connection display and proxy software is absent',
+  testWidgets('language precedes panel updates and the old pickers are absent',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'app_language': 'zh_CN',
@@ -40,13 +39,25 @@ void main() {
     expect(find.text('高级选项'), findsOneWidget);
     expect(find.text('开发者选项'), findsNothing);
     expect(find.byType(AppLanguagePicker), findsOneWidget);
+    expect(find.text('导入应用配置'), findsOneWidget);
+    expect(find.text('导出应用配置'), findsOneWidget);
+    Material cardFor(String title) => tester.widget<Material>(find
+        .ancestor(
+          of: find.text(title),
+          matching: find.byWidgetPredicate((widget) =>
+              widget is Material && widget.shape is RoundedRectangleBorder),
+        )
+        .first);
+    expect(cardFor('导入应用配置'), same(cardFor('导出应用配置')));
+    expect(cardFor('导入应用配置'), isNot(same(cardFor('应用语言'))));
 
     final consoleY = tester.getTopLeft(find.text('显示控制台按钮')).dy;
     final languageY = tester.getTopLeft(find.text('应用语言')).dy;
-    final connectionsY = tester.getTopLeft(find.text('连接 Tab 内容')).dy;
+    final panelUpdateY = tester.getTopLeft(find.text('Zashboard 面板更新')).dy;
 
     expect(consoleY, lessThan(languageY));
-    expect(languageY, lessThan(connectionsY));
+    expect(languageY, lessThan(panelUpdateY));
+    expect(find.text('连接 Tab 内容'), findsNothing);
     expect(find.text('代理软件'), findsNothing);
   });
 

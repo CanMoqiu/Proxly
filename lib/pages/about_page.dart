@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import '../widgets/app_buttons.dart';
 import '../widgets/app_popup.dart';
 import '../l10n/app_locale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../features/onboarding/setup_legal.dart';
 import '../services/optional_settings_visibility.dart';
 import '../services/update_service.dart';
 import '../services/app_platform.dart';
@@ -223,10 +225,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           ],
         ),
         actions: [
-          TextButton(
+          AppActionButton(
+              variant: AppButtonVariant.text,
               onPressed: () => AppPopup.close(context, false),
               child: Text(tr('取消'))),
-          FilledButton(
+          AppActionButton(
               onPressed: () => AppPopup.close(context, true),
               child: Text(tr('继续'))),
         ],
@@ -254,19 +257,36 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       required Color borderColor,
       Color? fillColor,
       required Widget child,
+      Widget? icon,
       VoidCallback? onTap,
     }) {
-      return GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
-          decoration: BoxDecoration(
-            color: fillColor,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: borderColor, width: 1),
+      final shape = RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: borderColor),
+      );
+      if (onTap != null) {
+        return AppActionButton(
+          variant: fillColor == null
+              ? AppButtonVariant.secondary
+              : AppButtonVariant.primary,
+          style: ButtonStyle(
+            shape: WidgetStatePropertyAll(shape),
+            side: WidgetStatePropertyAll(shape.side),
+            padding: const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: AppControlLayout.inset),
+            ),
           ),
+          icon: icon,
+          onPressed: onTap,
           child: child,
-        ),
+        );
+      }
+      return Container(
+        constraints:
+            const BoxConstraints(minHeight: AppControlLayout.touchTarget),
+        padding: const EdgeInsets.symmetric(horizontal: AppControlLayout.inset),
+        decoration: ShapeDecoration(shape: shape),
+        child: Align(widthFactor: 1, heightFactor: 1, child: child),
       );
     }
 
@@ -293,7 +313,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                 color: hintColor,
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: AppControlLayout.inlineGap),
             AdaptiveSingleLineText(
               tr('检查中…'),
               style: TextStyle(fontSize: 13, color: hintColor),
@@ -305,7 +325,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           borderColor: hintColor,
           child: row([
             Icon(Icons.check_rounded, size: 14, color: hintColor),
-            const SizedBox(width: 4),
+            const SizedBox(width: AppControlLayout.compactGap),
             AdaptiveSingleLineText(
               tr('无更新'),
               style: TextStyle(fontSize: 13, color: hintColor),
@@ -323,16 +343,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
               builder: (_) => UpdateDialog(info: _latestInfo!),
             );
           },
-          child: row([
-            const Icon(
-              Icons.system_update_rounded,
-              size: 14,
-              color: Colors.white,
-            ),
-            const SizedBox(width: 4),
-            AdaptiveSingleLineText(tr('更新'),
-                style: const TextStyle(fontSize: 13, color: Colors.white)),
-          ]),
+          icon: const Icon(Icons.system_update_rounded),
+          child: Text(tr('更新')),
         );
       case _UpdateState.failed:
         return pill(
@@ -348,8 +360,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
   @override
   Widget build(BuildContext context) {
-    final appLanguage = AppLocaleScope.watch(context).language;
-    final showChineseLicense = appLanguage == AppLanguage.simplifiedChinese;
+    final appLocale = AppLocaleScope.watch(context);
+    final showChineseLicense =
+        appLocale.language == AppLanguage.simplifiedChinese;
     final palette = AppPalette.of(context);
     final bgColor = palette.pageBackground;
     final cardBg = palette.surface;
@@ -361,6 +374,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         showChineseLicense ? 'ios-selfsign.zh-CN.md' : 'ios-selfsign.en.md';
     final featureGuide =
         showChineseLicense ? '#readme' : '/blob/main/README.en.md';
+
+    Widget linkCard(List<Widget> children, {Key? key}) => Material(
+          key: key,
+          color: cardBg,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: cardBorder, width: 0.5),
+          ),
+          child: Column(children: children),
+        );
 
     Widget externalLink({
       required IconData icon,
@@ -374,9 +398,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           icon: icon,
           title: title,
           subtitle: attribution ?? url.replaceFirst('https://', ''),
-          textColor: textColor,
-          hintColor: hintColor,
-          dividerColor: dividerColor,
           onTap: () => _openUrl(url, description),
           isLast: isLast,
         );
@@ -387,7 +408,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         backgroundColor: bgColor,
         elevation: 0,
         scrolledUnderElevation: 0,
-        leading: IconButton(
+        leading: AppIconButton(
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           icon: Icon(Icons.arrow_back_rounded, color: textColor),
           onPressed: () => Navigator.of(context).pop(),
         ),
@@ -414,7 +436,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
               children: [
                 GestureDetector(
                   key: const ValueKey('about_app_icon'),
-                  onTap: _onAppIconTap,
+                  // The developer-mode gesture is intentionally disabled while its settings are visible by default.
+                  onTap: OptionalSettingsVisibility.developerModeToggleEnabled
+                      ? _onAppIconTap
+                      : null,
                   child: Container(
                     width: 72,
                     height: 72,
@@ -440,10 +465,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                 ),
                 const SizedBox(height: 4),
                 if (_metadataFailed)
-                  TextButton.icon(
+                  AppActionButton(
+                    variant: AppButtonVariant.text,
                     onPressed: _loadVersion,
                     icon: const Icon(Icons.refresh_rounded, size: 16),
-                    label: Text(tr('版本信息读取失败，重试')),
+                    child: Text(tr('版本信息读取失败，重试')),
                   )
                 else
                   Text(
@@ -524,53 +550,57 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
           _SectionTitle('使用与支持', textColor),
           const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Container(
-              decoration: BoxDecoration(
-                color: cardBg,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: cardBorder, width: 0.5),
-              ),
-              child: Column(
-                children: [
-                  externalLink(
-                    icon: Icons.menu_book_outlined,
-                    title: '功能介绍',
-                    description: '查看功能、兼容要求与上手指南',
-                    url: 'https://github.com/$_githubRepo$featureGuide',
-                  ),
-                  externalLink(
-                    icon: Icons.history_rounded,
-                    title: '更新日志',
-                    description: '查看各版本的改动与安装包',
-                    url: 'https://github.com/$_githubRepo/releases',
-                  ),
-                  if (AppPlatform.isIOS)
-                    externalLink(
-                      icon: Icons.install_mobile_rounded,
-                      title: 'iOS 安装与更新',
-                      description: '了解 IPA 下载、安装与续签',
-                      url:
-                          'https://github.com/$_githubRepo/blob/main/docs/$iosGuide',
-                    ),
-                  externalLink(
-                    icon: Icons.bug_report_outlined,
-                    title: '问题反馈',
-                    description: '查看已知问题或提交反馈',
-                    url: 'https://github.com/$_githubRepo/issues',
-                  ),
-                  externalLink(
-                    icon: Icons.code_rounded,
-                    title: '项目源码',
-                    description: '浏览代码与贡献指南',
-                    url: 'https://github.com/$_githubRepo',
-                    isLast: true,
-                  ),
-                ],
-              ),
+          linkCard([
+            externalLink(
+              icon: Icons.menu_book_outlined,
+              title: '功能介绍',
+              description: '查看功能、兼容要求与上手指南',
+              url: 'https://github.com/$_githubRepo$featureGuide',
             ),
-          ),
+            externalLink(
+              icon: Icons.history_rounded,
+              title: '更新日志',
+              description: '查看各版本的改动与安装包',
+              url: 'https://github.com/$_githubRepo/releases',
+            ),
+            if (AppPlatform.isIOS)
+              externalLink(
+                icon: Icons.install_mobile_rounded,
+                title: 'iOS 安装与更新',
+                description: '了解 IPA 下载、安装与续签',
+                url: 'https://github.com/$_githubRepo/blob/main/docs/$iosGuide',
+              ),
+            externalLink(
+              icon: Icons.bug_report_outlined,
+              title: '问题反馈',
+              description: '查看已知问题或提交反馈',
+              url: 'https://github.com/$_githubRepo/issues',
+            ),
+            externalLink(
+              icon: Icons.code_rounded,
+              title: '项目源码',
+              description: '浏览代码与贡献指南',
+              url: 'https://github.com/$_githubRepo',
+              isLast: true,
+            ),
+          ]),
+          const SizedBox(height: 24),
+
+          _SectionTitle('协议与声明', textColor),
+          const SizedBox(height: 10),
+          linkCard([
+            for (final document in AppLegalDocument.values)
+              _LinkRow(
+                icon: switch (document) {
+                  AppLegalDocument.terms => Icons.description_outlined,
+                  AppLegalDocument.disclaimer => Icons.info_outline_rounded,
+                  AppLegalDocument.privacy => Icons.privacy_tip_outlined,
+                },
+                title: document.title,
+                onTap: () => document.open(context, appLocale.locale),
+                isLast: document == AppLegalDocument.values.last,
+              ),
+          ], key: const ValueKey('about_legal_documents')),
           const SizedBox(height: 24),
 
           // Project license
@@ -590,6 +620,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
               ),
               child: ExpansionTile(
                 key: const ValueKey('about_mit_license'),
+                enableFeedback: false,
                 title: Text('MIT License',
                     style: TextStyle(fontSize: 13, color: textColor)),
                 shape: const Border(),
@@ -645,33 +676,21 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
           _SectionTitle('开源致谢', textColor),
           const SizedBox(height: 10),
-          Container(
-            decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: cardBorder, width: 0.5),
+          linkCard([
+            externalLink(
+              icon: Icons.dashboard_outlined,
+              title: 'Zashboard',
+              attribution: 'Zephyruso · MIT',
+              description: '查看内置 Web 面板的上游项目',
+              url: 'https://github.com/Zephyruso/zashboard',
             ),
-            child: Column(
-              children: [
-                externalLink(
-                  icon: Icons.dashboard_outlined,
-                  title: 'Zashboard',
-                  attribution: 'Zephyruso · MIT',
-                  description: '查看内置 Web 面板的上游项目',
-                  url: 'https://github.com/Zephyruso/zashboard',
-                ),
-                _LinkRow(
-                  icon: Icons.article_outlined,
-                  title: tr('第三方许可证'),
-                  textColor: textColor,
-                  hintColor: hintColor,
-                  dividerColor: dividerColor,
-                  onTap: _showLicenses,
-                  isLast: true,
-                ),
-              ],
+            _LinkRow(
+              icon: Icons.article_outlined,
+              title: '第三方许可证',
+              onTap: _showLicenses,
+              isLast: true,
             ),
-          ),
+          ]),
           const SizedBox(height: 28),
 
           Center(
@@ -701,89 +720,37 @@ class _SectionTitle extends StatelessWidget {
 }
 
 class _LinkRow extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String? subtitle;
-  final Color textColor;
-  final Color hintColor;
-  final Color dividerColor;
-  final VoidCallback onTap;
-  final bool isLast;
-
   const _LinkRow({
     required this.icon,
     required this.title,
     this.subtitle,
-    required this.textColor,
-    required this.hintColor,
-    required this.dividerColor,
     required this.onTap,
     required this.isLast,
   });
 
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback onTap;
+  final bool isLast;
+
   @override
-  Widget build(BuildContext context) {
-    AppLocaleScope.watch(context);
-    return Column(
-      children: [
-        InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Icon(
-                    icon,
-                    size: 17,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        tr(title),
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: textColor,
-                        ),
-                      ),
-                      if (subtitle case final details?) ...[
-                        const SizedBox(height: 1),
-                        Text(
-                          tr(details),
-                          style: TextStyle(fontSize: 11, color: hintColor),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_right_rounded, size: 18, color: hintColor),
-              ],
+  Widget build(BuildContext context) => Column(
+        children: [
+          AppNavigationRow(
+            icon: icon,
+            title: tr(title),
+            subtitle: subtitle == null ? null : tr(subtitle!),
+            onTap: onTap,
+          ),
+          if (!isLast)
+            Divider(
+              height: 0.5,
+              thickness: 0.5,
+              indent: AppControlLayout.inset,
+              endIndent: AppControlLayout.inset,
+              color: AppPalette.of(context).border,
             ),
-          ),
-        ),
-        if (!isLast)
-          Divider(
-            height: 0.5,
-            thickness: 0.5,
-            indent: 16,
-            endIndent: 16,
-            color: dividerColor,
-          ),
-      ],
-    );
-  }
+        ],
+      );
 }

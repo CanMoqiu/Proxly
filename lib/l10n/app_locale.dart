@@ -29,6 +29,7 @@ class AppLocaleController extends ChangeNotifier {
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(preferenceKey);
+    final previous = _language;
     _language = switch (saved) {
       'zh_CN' || 'zh_HK' || 'zh_TW' => AppLanguage.simplifiedChinese,
       'en' => AppLanguage.english,
@@ -38,6 +39,7 @@ class AppLocaleController extends ChangeNotifier {
     if (saved != _storageValue(_language)) {
       await prefs.setString(preferenceKey, _storageValue(_language));
     }
+    if (previous != _language) notifyListeners();
   }
 
   Future<void> setLanguage(AppLanguage language) async {
@@ -104,6 +106,7 @@ class AppLanguagePicker extends StatelessWidget {
           context: context,
           builder: (_) => AppOptionsSheet<AppLanguage>(
             title: tr('切换语言'),
+            sortByLabel: true,
             selectedValue: current,
             options: [
               for (final value in AppLanguage.values)
@@ -137,6 +140,24 @@ const _english = <String, String>{
   '控制器设置': 'Controller settings',
   '名称': 'Name',
   '代理后端': 'Proxy backend',
+  'API 地址': 'API address',
+  'API 端口': 'API port',
+  'API 密钥': 'API secret',
+  '路由器地址': 'Router address',
+  '设备设置': 'Device settings',
+  '连接时需要': 'Required to connect',
+  '请输入 SSH 密钥': 'Enter the SSH password',
+  '无法读取 PassWall，请检查 SSH 和 OpenWrt 上的 PassWall。':
+      'Could not read PassWall. Check SSH and PassWall on OpenWrt.',
+  '重启 PassWall？': 'Restart PassWall?',
+  '重启 PassWall': 'Restart PassWall',
+  '重启期间，代理连接可能会暂时中断。': 'Proxy connections may briefly drop during the restart.',
+  'PassWall 已重启': 'PassWall restarted',
+  '未能确认 PassWall 已恢复运行': 'Could not confirm PassWall is running',
+  '默认代理运行中': 'Default proxy is running',
+  '未检测到默认代理进程': 'Default proxy process not detected',
+  'PassWall 已关闭': 'PassWall is disabled',
+  '默认节点': 'Default node',
   '自动识别': 'Detect automatically',
   '控制器端口': 'Controller port',
   '控制器端口必须为 1–65535 之间的整数':
@@ -441,7 +462,6 @@ const _english = <String, String>{
   'SSH 端口必须为 1–65535 之间的整数': 'SSH port must be an integer between 1 and 65535',
   'SSH 密码（可选）': 'SSH password (optional)',
   'Token 错误': 'Invalid token',
-  'Zashboard 面板': 'Zashboard panel',
   'Zashboard 面板更新': 'Zashboard panel update',
   'Zashboard 是内置 Web 控制面板。新版可能调整页面结构，影响代理页和连接页的适配效果。更新完成后 Proxly 会自动重启以加载新面板。':
       'Zashboard is the built-in web control panel. New versions may change the page structure and affect the Proxy and Connections integrations. Proxly restarts automatically after the update.',
@@ -541,6 +561,19 @@ const _english = <String, String>{
   '进站名': 'Inbound name',
   '开发者选项': 'Developer options',
   '高级选项': 'Advanced options',
+  '导入应用配置': 'Import app configuration',
+  '导出应用配置': 'Export app configuration',
+  '导入应用配置？': 'Import app configuration?',
+  '将应用文件中的偏好设置，并添加缺少的设备。新设备需要重新填写凭据。':
+      'Apply the preferences from this file and add missing devices. Enter credentials again for new devices.',
+  '将载入应用偏好和设备信息。下一步可填写设备凭据。':
+      'Load app preferences and device details. You can enter device credentials in the next step.',
+  '配置已载入，完成设置后保存': 'Configuration loaded. Finish setup to save it.',
+  '应用配置已导入': 'App configuration imported',
+  '应用配置已导出': 'App configuration exported',
+  '无法读取此 Proxly 配置文件': 'Could not read this Proxly configuration file',
+  '导入应用配置失败': 'Could not import app configuration',
+  '导出应用配置失败': 'Could not export app configuration',
   '清理 DNS 缓存': 'Clear DNS cache',
   '清理 DNS 缓存？': 'Clear DNS cache?',
   '清理 DNS 缓存超时，请检查控制器连接':
@@ -558,6 +591,7 @@ const _english = <String, String>{
   '关闭中': 'Closing',
   '关闭更新检测': 'Disable update checks',
   '开始设置': 'Get started',
+  '协议与声明': 'Legal documents',
   '使用须知': 'Terms of Use',
   '免责声明': 'Disclaimer',
   '隐私政策': 'Privacy Policy',
@@ -579,13 +613,11 @@ const _english = <String, String>{
   '立即重启': 'Restart now',
   '例如 192.168.1.1:9090': 'For example, 192.168.1.1:9090',
   '连接': 'Connections',
-  '连接 Tab 内容': 'Connections tab content',
   '连接ID': 'Connection ID',
   '连接类型': 'Connection type',
   '连接设置': 'Connection settings',
   '连接详情': 'Connection details',
   '连接信息': 'Connection information',
-  '连接页显示': 'Connections page display',
   '链接': 'Link',
   '流量信息': 'Traffic information',
   '路由器密码': 'Router password',
@@ -747,9 +779,6 @@ const _english = <String, String>{
   '用于管理配置文件和重启 OpenClash':
       'Used to manage configuration files and restart OpenClash',
   '已用': 'Used',
-  '原生列表': 'Native list',
-  '原生列表更快，面板采用移动布局。':
-      'The native list is faster. The panel uses a mobile layout.',
   '源地址': 'Source address',
   '远程路径': 'Remote path',
   '远程路径需以 .yaml 或 .yml 结尾': 'The remote path must end with .yaml or .yml',

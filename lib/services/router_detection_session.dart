@@ -53,7 +53,9 @@ class RouterDetectionSession extends ChangeNotifier {
         _repeat = true;
         return;
       }
-      if (settings.host.isEmpty) return;
+      if (settings.host.isEmpty || !settings.routerTool.supportsClashApi) {
+        return;
+      }
       final revision = store.revision;
       final keepBackend = store.hasTemporaryBackendSelection(settings.deviceId);
       final connection = ControllerConnectionState.instance;

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'app_buttons.dart';
 import '../l10n/app_locale.dart';
 import '../services/clash_service.dart';
 import '../services/connection_feedback.dart';
@@ -105,7 +106,7 @@ class _PanelErrorViewState extends State<PanelErrorView>
                 const SizedBox(height: 16),
                 Text(tr(widget.message), textAlign: TextAlign.center),
                 const SizedBox(height: 16),
-                FilledButton(
+                AppActionButton(
                     onPressed: _retrying ? null : _retry,
                     child: Text(tr('重试'))),
               ],

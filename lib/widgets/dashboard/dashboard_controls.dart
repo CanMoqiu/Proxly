@@ -1,3 +1,4 @@
+import '../app_buttons.dart';
 import '../app_popup.dart';
 import 'dart:async';
 
@@ -359,7 +360,7 @@ class _DashboardControlsState extends State<DashboardControls>
 
   Future<void> _readPage({required bool silent}) async {
     final tool = await ConnectionSettingsStore.instance.loadRouterTool();
-    if (!mounted) return;
+    if (!mounted || !tool.supportsClashQuickSettings) return;
     if (tool == RouterTool.generic) {
       if (widget.refreshQuickSettings) await _loadQuickSettings(silent: silent);
       return;
@@ -600,11 +601,12 @@ class _DashboardControlsState extends State<DashboardControls>
           title: Text(tr('切换当前配置？')),
           content: Text(tr('将切换到 ${selected.name} 并重启代理服务。重启期间代理会短暂断开。')),
           actions: [
-            TextButton(
+            AppActionButton(
+              variant: AppButtonVariant.text,
               onPressed: () => AppPopup.close(dialogContext, false),
               child: Text(tr('取消')),
             ),
-            FilledButton(
+            AppActionButton(
               onPressed: () => AppPopup.close(dialogContext, true),
               child: Text(tr('切换并重启')),
             ),
@@ -838,11 +840,12 @@ class _DashboardControlsState extends State<DashboardControls>
         title: Text(tr(title)),
         content: Text(tr(message)),
         actions: [
-          TextButton(
+          AppActionButton(
+            variant: AppButtonVariant.text,
             onPressed: () => AppPopup.close(dialogContext, false),
             child: Text(tr('取消')),
           ),
-          FilledButton(
+          AppActionButton(
             onPressed: () => AppPopup.close(dialogContext, true),
             child: Text(tr(confirmText)),
           ),
@@ -1113,8 +1116,10 @@ class _DashboardControlsState extends State<DashboardControls>
           activityLabel: _showAppBarActivity ? tr(_appBarActivityLabel) : null,
           refresh: _refreshPage,
           supportsYaml: _routerTool.supportsSshManagement,
-          supportsQuickSettings: _quickSettings == null ||
-              OpenClashQuickSettingKey.values.any(_quickSettings!.supports),
+          supportsQuickSettings: _routerTool.supportsClashQuickSettings &&
+              (_quickSettings == null ||
+                  OpenClashQuickSettingKey.values
+                      .any(_quickSettings!.supports)),
           currentYaml: _yamlCard.resolve(
               (
                 language,
@@ -1302,7 +1307,7 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
                   decoration: InputDecoration(
                     labelText: tr('路由器 SSH 密码'),
                     errorText: _error == null ? null : tr(_error!),
-                    suffixIcon: IconButton(
+                    suffixIcon: AppIconButton(
                       tooltip: tr(_obscure ? '显示密码' : '隐藏密码'),
                       onPressed: () => setState(() => _obscure = !_obscure),
                       icon: Icon(
@@ -1317,11 +1322,12 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
             ],
           ),
           actions: [
-            TextButton(
+            AppActionButton(
+              variant: AppButtonVariant.text,
               onPressed: _saving ? null : () => AppPopup.close(context),
               child: Text(tr('取消')),
             ),
-            FilledButton(
+            AppActionButton(
               onPressed: _saving ? null : _confirm,
               child: _saving
                   ? SizedBox(

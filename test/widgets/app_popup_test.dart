@@ -3,6 +3,63 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:proxly/widgets/app_popup.dart';
 
 void main() {
+  testWidgets('enabled settings sorting uses digits, letters and full pinyin',
+      (tester) async {
+    late BuildContext owner;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) {
+      owner = context;
+      return const Scaffold();
+    })));
+    final result = AppPopup.sheet<int>(
+      context: owner,
+      builder: (_) => const AppOptionsSheet<int>(
+        title: 'Options',
+        sortByLabel: true,
+        selectedValue: 5,
+        options: [
+          AppSheetOption(value: 1, label: '廣州B'),
+          AppSheetOption(value: 2, label: 'A12'),
+          AppSheetOption(value: 3, label: '２'),
+          AppSheetOption(value: 4, label: '🇨🇳 广州'),
+          AppSheetOption(value: 5, label: 'a1'),
+          AppSheetOption(value: 6, label: '10'),
+          AppSheetOption(value: 7, label: '廣州'),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    final rows = tester.widgetList<ListTile>(find.byType(ListTile)).toList();
+    expect(rows.map((row) => (row.title! as Text).data),
+        ['10', '２', 'a1', 'A12', '🇨🇳 广州', '廣州', '廣州B']);
+    expect(rows.singleWhere((row) => row.selected).title,
+        isA<Text>().having((text) => text.data, 'label', 'a1'));
+    await tester.tap(find.text('廣州'));
+    await tester.pumpAndSettle();
+    expect(await result, 7);
+  });
+
+  testWidgets('node choices keep the controller order by default',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: AppOptionsSheet<String>(
+          title: '节点组',
+          selectedValue: 'A1',
+          options: [
+            AppSheetOption(value: 'Z10', label: 'Z10'),
+            AppSheetOption(value: 'A1', label: 'A1'),
+            AppSheetOption(value: '广州', label: '广州'),
+            AppSheetOption(value: '北京', label: '北京'),
+          ],
+        ),
+      ),
+    ));
+    final rows = tester.widgetList<ListTile>(find.byType(ListTile));
+    expect(rows.map((row) => (row.title! as Text).data),
+        ['Z10', 'A1', '广州', '北京']);
+    expect((rows.singleWhere((row) => row.selected).title! as Text).data, 'A1');
+  });
+
   testWidgets('short download content keeps a usable dialog width',
       (tester) async {
     tester.view.physicalSize = const Size(390, 800);

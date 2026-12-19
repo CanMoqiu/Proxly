@@ -68,7 +68,9 @@ void main() {
       findsNWidgets(6),
     );
     final switchButton = find.byKey(const ValueKey('settings_switch_device'));
-    final switchControl = tester.widget<TextButton>(switchButton);
+    final switchMaterial =
+        find.descendant(of: switchButton, matching: find.byType(TextButton));
+    final switchControl = tester.widget<TextButton>(switchMaterial);
     expect(switchControl.style!.splashFactory, NoSplash.splashFactory);
     expect(switchControl.style!.overlayColor!.resolve({WidgetState.pressed}),
         Colors.transparent);
@@ -89,7 +91,7 @@ void main() {
         find.descendant(of: switchButton, matching: find.text('Switch')),
         findsOneWidget,
       );
-      expect(tester.widget<TextButton>(switchButton).onPressed, isNull);
+      expect(tester.widget<TextButton>(switchMaterial).onPressed, isNull);
       expect(
         find.descendant(of: picker, matching: find.text('Add device')),
         findsOneWidget,
@@ -121,7 +123,8 @@ void main() {
     final address = field('controller_address_field');
     final port = field('controller_port_field');
     final sshPort = field('ssh_port_field');
-    String value(Finder field) => tester.widget<TextField>(field).controller!.text;
+    String value(Finder field) =>
+        tester.widget<TextField>(field).controller!.text;
     expect(value(address), isEmpty);
     expect(value(port), isEmpty);
     expect(value(sshPort), isEmpty);

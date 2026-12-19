@@ -16,9 +16,10 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [贡献指南](../CONTRIBUTING.md) | 开发环境、[新代码归属](../CONTRIBUTING.md#新代码归属)、提交和双语文档约定 |
+| [贡献指南](../CONTRIBUTING.md) | 开发环境、新代码归属、提交和双语文档约定 |
 | [双端构建](mobile-builds.zh-CN.md) | Actions、本地构建、签名和发布核验 |
 | [弹窗规范](popup-interactions.zh-CN.md) | 组件选择、异步结果和交互约束 |
+| [按钮、功能图标与组件布局](ui-controls.zh-CN.md) | 共享入口、触控范围、视觉对齐和双端验收 |
 | [字体资源](../assets/fonts/README.md) | 字体来源、许可及加载方式 |
 | [iOS 启动页资源](../ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md) | 图标 PDF 的制作与更新 |
 

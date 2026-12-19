@@ -104,10 +104,14 @@ class OpenClashQuickSettingsService {
     bool preferLiveProxyMode = true,
     OpenClashCommandRunner? readRunner,
   }) async {
-    if (await _selectedTool() == RouterTool.generic) {
+    final tool = await _selectedTool();
+    if (!tool.supportsClashQuickSettings) {
+      throw UnsupportedError('No compatible quick settings adapter');
+    }
+    if (tool == RouterTool.generic) {
       return _loadGeneric();
     }
-    if (await _selectedTool() == RouterTool.nikki) {
+    if (tool == RouterTool.nikki) {
       return _nikki.load(readRunner: readRunner);
     }
     final values = _parseKeyValues(await (readRunner ?? _run)(_readCommand));
@@ -161,7 +165,9 @@ class OpenClashQuickSettingsService {
       ConnectionSettingsStore.instance.runRemoteOperation(() async {
         _validateSingleChange(original: original, desired: desired, key: key);
         final tool = await _selectedTool();
-        if (original.routerTool != tool || desired.routerTool != tool) {
+        if (!tool.supportsClashQuickSettings ||
+            original.routerTool != tool ||
+            desired.routerTool != tool) {
           throw StateError(
               'Router tool changed; refresh before applying settings');
         }
