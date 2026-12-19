@@ -5,6 +5,7 @@ abstract final class AppControlLayout {
   static const icon = 24.0;
   static const compactIcon = 18.0;
   static const rowIconBox = 36.0;
+  static const actionRowHeight = 64.0;
   static const compactGap = 4.0;
   static const inlineGap = 8.0;
   static const rowGap = 12.0;

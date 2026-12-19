@@ -220,6 +220,7 @@ class AppSheetOptionTile extends StatelessWidget {
     this.selected = false,
     this.destructive = false,
     this.loading = false,
+    this.minHeight = AppControlLayout.touchTarget,
     this.onTap,
   });
 
@@ -230,6 +231,7 @@ class AppSheetOptionTile extends StatelessWidget {
   final bool selected;
   final bool destructive;
   final bool loading;
+  final double minHeight;
   final VoidCallback? onTap;
 
   @override
@@ -243,7 +245,7 @@ class AppSheetOptionTile extends StatelessWidget {
     return ListTile(
       enableFeedback: false,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-      minTileHeight: AppControlLayout.touchTarget,
+      minTileHeight: minHeight,
       minLeadingWidth: AppControlLayout.icon,
       horizontalTitleGap: AppControlLayout.rowGap,
       enabled: tap != null,

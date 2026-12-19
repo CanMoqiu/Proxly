@@ -203,7 +203,9 @@ class AppNavigationRow extends StatelessWidget {
       enabled: onTap != null,
       child: AppInkWell(
         onTap: onTap,
-        child: Padding(
+        child: Container(
+          constraints:
+              const BoxConstraints(minHeight: AppControlLayout.actionRowHeight),
           padding: const EdgeInsets.symmetric(
             horizontal: AppControlLayout.inset,
             vertical: AppControlLayout.rowGap,

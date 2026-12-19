@@ -14,7 +14,9 @@ The iOS Proxy page supports native history-back gestures from Rules to Proxy. Ho
 
 ## Importing settings
 
-The top-right import entry on Proxy offers two sources:
+Use the import control at the top right of Proxy to restore Zashboard panel preferences for the active controller. To back up app preferences, the Home layout, or device profiles, see [app configuration backup](dashboard.en.md#backup-and-restore).
+
+The panel supports two import sources.
 
 - **From core**: reads the controller's `/storage/zashboard` endpoint, requiring core support and saved settings.
 - **From local JS file**: accepts Zashboard JSON data with `.json` or `.js` extensions; it does not execute JavaScript programs.

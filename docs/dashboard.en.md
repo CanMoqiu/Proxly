@@ -4,7 +4,9 @@
 
 ## Connection setup
 
-On first launch, set your preferences, then enter the controller address and secret. If you have a Proxly JSON backup, import it on the Preferences page. Setup fills in the device details. Enter the device credentials and select **Finish setup** to save.
+1. On the welcome page, review and accept the Terms of Use, Disclaimer, and Privacy Policy, then select **Get started**. After setup, you can revisit them under **Settings → About Proxly → Legal documents**.
+2. In **Preferences**, choose an appearance. If you have a Proxly JSON backup, select **Import app configuration**. [See backup and restore](#backup-and-restore)
+3. In **Connection settings**, enter the device details required by the selected backend. You can select **Test connection** before selecting **Finish setup** to save.
 
 Use a LAN IP, `.local` or `.lan` domain, or LAN hostname. The default controller port is `9090`. A blank device name uses the controller address and port. Enter the same `secret` as on the controller. Select **Test connection** to check API access.
 
@@ -20,7 +22,9 @@ Backends share the address, ports, and credentials for a given device. Changing 
 
 Open **Settings → Controller settings → Switch** to see the device list. Select a device to switch immediately, or use **Add device** to save a separate address, credentials, and backend. To edit an existing device, switch to it first, then edit and save the controller card. Swipe left on an inactive device to delete it after confirmation. Wait for any active remote operation to finish before switching.
 
-An orange outline marks an unsaved field. Leaving an empty controller address or port field fills in `192.168.1.1` or `9090`, respectively. Leaving the Settings tab restores the saved form values.
+Fields start empty during first-time setup and when adding a device. If you focus an empty address or port field and leave it blank, the address fills with `192.168.1.1`, the controller port uses the port included in the address or defaults to `9090`, and the SSH port fills with `22`.
+
+In **Controller settings**, the address and controller port also fill with defaults when focus leaves an empty field. An orange outline marks unsaved changes. Leaving the Settings tab restores the saved form values.
 
 ## Home
 
@@ -37,11 +41,19 @@ Use **Clear Fake IP cache** under **Runtime actions** if stale mappings affect d
 - In **Settings → About Proxly**, check for updates or turn off automatic update checks. When enabled, checks run on cold launch and on return after at least five minutes in the background. A successful check suppresses automatic checks for 24 hours. A failed check can retry on the next trigger after five minutes. **Skip this version** stops automatic reminders for that version. You can still check manually and install it.
 - On Android, the update dialog downloads the APK and opens the installer. On iOS, the update dialog downloads the IPA to Files. For its location and installation steps, see the [iOS installation guide](ios-selfsign.en.md#updates-and-renewal).
 
-## Optional settings
+## Backup and restore
+
+| Scenario | Where to go and what happens |
+| --- | --- |
+| Export a backup | Select **Export app configuration** under **Settings → Advanced options** to save app preferences, the Home layout, and device profiles as `Proxly-Configuration.json` |
+| Restore to an app already set up | Select **Import app configuration** on the same card. After confirmation, Proxly applies the saved preferences and adds missing devices while retaining existing device credentials |
+| Restore during first-time setup | Import under **Preferences**. Setup fills in the first device from the backup. Enter its credentials and select **Finish setup** to save |
+
+Backups exclude controller secrets, SSH passwords, and SSH trust records. After importing, enter the credentials and verify the host fingerprint as needed for each device. Manage panel preferences through [Zashboard's import controls](bundled-zashboard.en.md#importing-settings).
+
+## Advanced options
 
 **Show floating theme button** is visible in Advanced options. Its switch controls whether the button appears. The five-tap gesture on the About icon is temporarily disabled.
-
-From **Advanced options**, export app preferences, the home layout, and controller profiles to a JSON file. Importing the file applies those preferences and adds missing devices. Controller tokens, SSH passwords, and SSH trust records stay on their original device. Enter credentials again for newly added devices.
 
 When developer mode was already enabled, manually restarting OpenClash from **Runtime actions** prompts to clear its runtime log before restarting. If clearing the log fails, the service keeps running.
 
@@ -49,7 +61,8 @@ When developer mode was already enabled, manually restarting OpenClash from **Ru
 
 | Feature | OpenClash | Nikki | Mihomo generic configuration |
 | --- | --- | --- | --- |
-| Status, traffic, proxies, rules, connection operations | Supported | Supported | Subject to controller API support |
+| Home status, traffic, and runtime overview | Supported | Supported | Subject to controller API support |
+| Proxies, rules, and connections | Zashboard | Zashboard | Zashboard |
 | Proxy mode | Supported | Supported | Supported |
 | DNS mode, traffic handling, bypass, sniffing, DNS respect-rules | Supported | Supported with the limits below | No dedicated settings |
 | Streaming auto-selection | When supported by the device | Unsupported | Unsupported |
@@ -63,12 +76,12 @@ Enable [`experimental.clash_api`](https://sing-box.sagernet.org/en/docs/configur
 
 ### PassWall
 
-Manual selection of [PassWall](https://github.com/Openwrt-Passwall/openwrt-passwall) is temporarily disabled. Existing PassWall profiles still connect using the router address and SSH credentials. Verify the host fingerprint on first connection. Home shows default proxy status and the configured default node, and can restart an enabled PassWall service. Use LuCI to edit nodes, subscriptions, and access control.
+Manual selection of [PassWall](https://github.com/Openwrt-Passwall/openwrt-passwall) is temporarily disabled. Existing PassWall profiles still connect using the router address and SSH credentials, and the bottom bar shows only Home and Settings. Verify the host fingerprint on first connection. Home shows whether PassWall is enabled and running, displays the configured default node, and can restart an enabled service. Use LuCI to edit nodes, subscriptions, and access control.
 
 ### Nikki
 
 - TCP/UDP handling uses combinations of Redirect, TPROXY, and TUN as presets.
-- The Proxy tab connects to Nikki's Mihomo through Zashboard for switching nodes and viewing rules. The Current configuration and Quick settings cards and the restart action on Home continue to use Nikki's OpenWrt configuration and service.
+- The Proxy and Connections tabs use Zashboard. The Current configuration and Quick settings cards and the restart action on Home use Nikki's OpenWrt configuration and service.
 - Mainland bypass enables mainland IPv4 and IPv6 bypass together; Off disables both. If their current values differ, either choice sets them to the same value.
 - Core-only mode hides quick settings. With mixin-file overrides, only area bypass remains available.
 - Local profiles use `/etc/nikki/profiles`. Subscription caches under `/etc/nikki/subscriptions` are read-only; upload and activate a local profile to modify the content. The generated `/etc/nikki/run/config.yaml` is not an editing target.

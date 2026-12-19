@@ -148,6 +148,7 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
         AppSheetOptionTile(
           label: tr('导入应用配置'),
           leading: const Icon(Icons.file_open_outlined),
+          minHeight: AppControlLayout.actionRowHeight,
           loading: _activeAction == _ConfigurationAction.load,
           onTap: _activeAction == null ? _import : null,
         ),
@@ -156,6 +157,7 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
           AppSheetOptionTile(
             label: tr('导出应用配置'),
             leading: const Icon(Icons.save_alt_rounded),
+            minHeight: AppControlLayout.actionRowHeight,
             loading: _activeAction == _ConfigurationAction.save,
             onTap: _activeAction == null ? _export : null,
           ),

@@ -41,6 +41,13 @@ void main() {
     expect(find.byType(AppLanguagePicker), findsOneWidget);
     expect(find.text('导入应用配置'), findsOneWidget);
     expect(find.text('导出应用配置'), findsOneWidget);
+    for (final title in ['导入应用配置', '导出应用配置']) {
+      final tile = find.ancestor(
+        of: find.text(title),
+        matching: find.byType(ListTile),
+      );
+      expect(tester.getSize(tile).height, 64);
+    }
     Material cardFor(String title) => tester.widget<Material>(find
         .ancestor(
           of: find.text(title),

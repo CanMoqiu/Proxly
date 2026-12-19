@@ -182,6 +182,8 @@ void main() {
     await _pumpAboutPage(tester, 'zh_CN');
     expect(find.text('更新'), findsOneWidget);
     expect(find.text('检查更新'), findsNothing);
+    final updateButton = find.byKey(const ValueKey('about_update_button'));
+    final availableSize = tester.getSize(updateButton);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
@@ -196,6 +198,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('更新'), findsNothing);
     expect(find.text('检查更新'), findsOneWidget);
+    expect(tester.getSize(updateButton), availableSize);
 
     await http.runWithClient(() async {
       await tester.tap(find.text('检查更新'));
@@ -212,7 +215,7 @@ void main() {
             )));
   });
 
-  testWidgets('manual update checks use short labels for each state',
+  testWidgets('manual update checks keep compact dimensions in every state',
       (tester) async {
     final failed = Completer<http.Response>();
     var requests = 0;
@@ -220,15 +223,31 @@ void main() {
       await _pumpAboutPage(tester, 'zh_CN');
       final button = find.text('检查更新');
       final feedback = find.byKey(const ValueKey('app_feedback_banner'));
+      final updateButton = find.byKey(const ValueKey('about_update_button'));
+      final surface = find.descendant(
+        of: updateButton,
+        matching: find.byType(Material),
+      );
+      final buttonSize = tester.getSize(updateButton);
+      final surfaceSize = tester.getSize(surface);
+      void expectStableSize() {
+        expect(tester.getSize(updateButton), buttonSize);
+        expect(tester.getSize(surface), surfaceSize);
+      }
+
       expect(button, findsOneWidget);
+      expect(buttonSize.height, 48);
+      expect(surfaceSize.height, 36);
       await tester.tap(button);
       await tester.pump();
       expect(find.text('检查中…'), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expectStableSize();
       failed.complete(http.Response('', 500));
       await tester.pumpAndSettle();
       final retry = find.text('检查失败，重试');
       expect(retry, findsOneWidget);
+      expectStableSize();
       expect(
           find.descendant(
               of: feedback, matching: find.textContaining('GitHub API 请求失败')),
@@ -237,10 +256,12 @@ void main() {
       await tester.tap(retry);
       await tester.pumpAndSettle();
       expect(find.text('无更新'), findsOneWidget);
+      expectStableSize();
       expect(requests, 2);
       await tester.pump(const Duration(seconds: 7));
       await tester.pumpAndSettle();
       expect(button, findsOneWidget);
+      expectStableSize();
     },
         () => MockClient((_) async {
               requests++;

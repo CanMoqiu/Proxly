@@ -164,6 +164,21 @@ void main() {
     expect(
         find.byKey(const ValueKey('dashboard_drag_feedback')), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 300));
+    final gap = find.byKey(const ValueKey('dashboard_drag_gap'));
+    final primary = Theme.of(tester.element(gap)).colorScheme.primary;
+    final originMarker = find.ancestor(
+      of: gap,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Container && widget.foregroundDecoration is BoxDecoration,
+      ),
+    );
+    Border originBorder() =>
+        (tester.widget<Container>(originMarker).foregroundDecoration
+                as BoxDecoration)
+            .border! as Border;
+
+    expect(originBorder().top.color, primary);
     final proxy = tester.widget<Transform>(
         find.byKey(const ValueKey('dashboard_drag_feedback')));
     expect(proxy.transform.entry(0, 0), lessThan(1));
@@ -174,8 +189,21 @@ void main() {
       await tester.pump(const Duration(milliseconds: 30));
     }
     await tester.pump(const Duration(milliseconds: 400));
+    expect(originBorder().top.color, Colors.transparent);
+    final pastTraffic = Offset(
+        start.dx,
+        tester
+                .getBottomLeft(find.byKey(const ValueKey('dashboard_traffic')))
+                .dy -
+            2);
+    await gesture.moveTo(tester.getCenter(gap));
+    await tester.pump();
+    expect(originBorder().top.color, primary);
+    await gesture.moveTo(pastTraffic);
+    await tester.pump();
     await gesture.up();
     await tester.pumpAndSettle();
+    expect(gap, findsNothing);
     expect(list.layout.order.first, DashboardCardId.traffic);
     await tester.tap(hideStatus);
     await tester.pump();

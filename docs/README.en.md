@@ -6,11 +6,20 @@
 
 | Guide | Contents |
 | --- | --- |
-| [User guide](dashboard.en.md) | Device switching, Home customization, software support, YAML management, and app updates |
+| [User guide](dashboard.en.md) | First-time setup, device switching, Home customization, backend support, YAML management, and app updates |
+| [Backup and restore](dashboard.en.md#backup-and-restore) | App configuration import and export, restoration during setup, and credentials |
 | [iOS installation](ios-selfsign.en.md) | Signing and installation on iPhone and iPad, downloading IPAs in the app, in-place updates, and renewal |
 | [Zashboard panel](bundled-zashboard.en.md) | Layout, connection cards, imports, and updates |
 
 Download packages from [Releases](https://github.com/CanMoqiu/Proxly/releases). Submit questions and suggestions through [issue forms](https://github.com/CanMoqiu/Proxly/issues/new/choose); use [private reporting](../SECURITY.en.md) for vulnerabilities.
+
+## Legal documents
+
+These documents are available during first-time setup and under **Settings → About Proxly → Legal documents**.
+
+- [Terms of Use](../assets/onboarding/terms.en.md)
+- [Disclaimer](../assets/onboarding/disclaimer.en.md)
+- [Privacy Policy](../assets/onboarding/privacy.en.md)
 
 ## Development and maintenance
 

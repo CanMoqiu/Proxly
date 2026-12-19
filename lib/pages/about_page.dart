@@ -250,112 +250,68 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   }
 
   Widget _buildUpdateButton(Color hintColor) {
-    final blue = Theme.of(context).colorScheme.primary;
+    final scheme = Theme.of(context).colorScheme;
     final red = AppPalette.of(context).error;
-
-    Widget pill({
-      required Color borderColor,
-      Color? fillColor,
-      required Widget child,
-      Widget? icon,
-      VoidCallback? onTap,
-    }) {
-      final shape = RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: borderColor),
-      );
-      if (onTap != null) {
-        return AppActionButton(
-          variant: fillColor == null
-              ? AppButtonVariant.secondary
-              : AppButtonVariant.primary,
-          style: ButtonStyle(
-            shape: WidgetStatePropertyAll(shape),
-            side: WidgetStatePropertyAll(shape.side),
-            padding: const WidgetStatePropertyAll(
-              EdgeInsets.symmetric(horizontal: AppControlLayout.inset),
+    final available = _updateState == _UpdateState.available;
+    final (label, color, icon, onPressed) = switch (_updateState) {
+      _UpdateState.idle => ('检查更新', scheme.primary, null, _checkUpdate),
+      _UpdateState.checking => (
+          '检查中…',
+          hintColor,
+          SizedBox.square(
+            dimension: 12,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.5,
+              color: hintColor,
             ),
           ),
-          icon: icon,
-          onPressed: onTap,
-          child: child,
-        );
-      }
-      return Container(
-        constraints:
-            const BoxConstraints(minHeight: AppControlLayout.touchTarget),
-        padding: const EdgeInsets.symmetric(horizontal: AppControlLayout.inset),
-        decoration: ShapeDecoration(shape: shape),
-        child: Align(widthFactor: 1, heightFactor: 1, child: child),
-      );
-    }
-
-    Widget row(List<Widget> children) =>
-        Row(mainAxisSize: MainAxisSize.min, children: children);
-
-    switch (_updateState) {
-      case _UpdateState.idle:
-        return pill(
-          borderColor: blue,
-          onTap: _checkUpdate,
-          child: AdaptiveSingleLineText(tr('检查更新'),
-              style: TextStyle(fontSize: 13, color: blue)),
-        );
-      case _UpdateState.checking:
-        return pill(
-          borderColor: hintColor,
-          child: row([
-            SizedBox(
-              width: 12,
-              height: 12,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.5,
-                color: hintColor,
-              ),
-            ),
-            const SizedBox(width: AppControlLayout.inlineGap),
-            AdaptiveSingleLineText(
-              tr('检查中…'),
-              style: TextStyle(fontSize: 13, color: hintColor),
-            ),
-          ]),
-        );
-      case _UpdateState.upToDate:
-        return pill(
-          borderColor: hintColor,
-          child: row([
-            Icon(Icons.check_rounded, size: 14, color: hintColor),
-            const SizedBox(width: AppControlLayout.compactGap),
-            AdaptiveSingleLineText(
-              tr('无更新'),
-              style: TextStyle(fontSize: 13, color: hintColor),
-            ),
-          ]),
-        );
-      case _UpdateState.available:
-        return pill(
-          borderColor: blue,
-          fillColor: blue,
-          onTap: () {
-            if (_latestInfo == null) return;
+          null,
+        ),
+      _UpdateState.upToDate => (
+          '无更新',
+          hintColor,
+          const Icon(Icons.check_rounded, size: 14),
+          null,
+        ),
+      _UpdateState.available => (
+          '更新',
+          scheme.primary,
+          const Icon(Icons.system_update_rounded, size: 16),
+          () {
+            final info = _latestInfo;
+            if (info == null) return;
             AppPopup.dialog(
               context: context,
-              builder: (_) => UpdateDialog(info: _latestInfo!),
+              builder: (_) => UpdateDialog(info: info),
             );
           },
-          icon: const Icon(Icons.system_update_rounded),
-          child: Text(tr('更新')),
-        );
-      case _UpdateState.failed:
-        return pill(
-          borderColor: red,
-          onTap: _checkUpdate,
-          child: AdaptiveSingleLineText(
-            tr('检查失败，重试'),
-            style: TextStyle(fontSize: 13, color: red),
+        ),
+      _UpdateState.failed => ('检查失败，重试', red, null, _checkUpdate),
+    };
+    final width = 144 * MediaQuery.textScalerOf(context).scale(13) / 13;
+    return SizedBox(
+      width: width,
+      child: AppActionButton(
+        key: const ValueKey('about_update_button'),
+        variant:
+            available ? AppButtonVariant.primary : AppButtonVariant.secondary,
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(
+                horizontal: AppControlLayout.rowGap, vertical: 4),
           ),
-        );
-    }
+          shape: const WidgetStatePropertyAll(StadiumBorder()),
+          side: WidgetStatePropertyAll(BorderSide(color: color)),
+          foregroundColor:
+              WidgetStatePropertyAll(available ? scheme.onPrimary : color),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 13)),
+        ),
+        icon: icon,
+        onPressed: onPressed,
+        child: AdaptiveSingleLineText(tr(label)),
+      ),
+    );
   }
 
   @override

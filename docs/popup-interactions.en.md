@@ -11,9 +11,11 @@ Applies to native pages and native web-page toolbars. Zashboard's internal menus
 | Single selection, file actions, import source | `AppOptionsSheet` | Mark the current item; selection returns a value, while backdrop, swipe down, or back cancels |
 | Action or security confirmation | `AppDialog` | Name the action on the primary button; execute only after explicit confirmation |
 | Filename or SSH password | Form within `AppDialog` | Show errors inline and retain input on failure |
-| Connection details | `AppPopup.sheet` | Shared safe areas, padding, and drag indicator |
+| Custom lists such as device switching | `AppPopup.sheet` | Shared safe areas, padding, and drag indicator |
 | Brief feedback | `AppFeedback` | Shared duration and placement |
 | Persistent failure or restart | Page state and recovery controls | Dismissal does not undo a remote operation |
+
+Option sheets keep the order supplied by the caller by default. App settings such as language and proxy backend can opt into `sortByLabel`, which compares labels character by character in 0–9, A–Z order, uses pinyin for Chinese characters, and puts the shorter label first when it is a prefix of another. Proxy groups, nodes, and other configuration-related options follow the order supplied by the configuration or controller.
 
 ## Results and asynchronous operations
 
@@ -28,5 +30,7 @@ Disable buttons and back navigation as required during submission to prevent dup
 ## Layout and checks
 
 Bottom sheets share titles, spacing, and safe areas; long content scrolls. Centered dialogs separate content from actions, stack three buttons, and wrap two when width is insufficient. Forms retain keyboard avoidance and inline validation.
+
+Dialog buttons and option rows follow the [button, icon, and component layout standards](ui-controls.en.md). Ordinary taps are silent at the Flutter component layer.
 
 Check both languages, large text, short screens, light/dark themes, and back navigation on both platforms. Cover repeated submissions, sequential confirmations, cancellation, retained input on failure, and asynchronous callbacks after dismissal.

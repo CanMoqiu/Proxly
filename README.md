@@ -2,7 +2,7 @@
   <img src="proxly-icon.png" width="96" alt="Proxly 图标" />
   <h1>Proxly</h1>
   <p><strong>Android / iOS 软路由代理管理客户端</strong></p>
-  <p>查看运行状态、切换代理与规则、管理连接和 YAML 配置。</p>
+  <p>查看运行状态、切换代理、查看规则和连接，并管理 YAML 配置。</p>
 
   [![最新发布](https://img.shields.io/github/v/release/CanMoqiu/proxly?label=最新发布)](https://github.com/CanMoqiu/proxly/releases/latest)
   [![支持平台](https://img.shields.io/badge/平台-Android%20%26%20iOS-3DDC84?logo=android&logoColor=white)](#兼容要求)
@@ -16,8 +16,8 @@ Proxly 连接你自行部署的 OpenClash、Nikki 或兼容 Clash/Mihomo API 的
 ## 开始使用
 
 1. 从 [Releases](https://github.com/CanMoqiu/proxly/releases) 选择正式版或标有「测试版」的安装包。iPhone 和 iPad 的安装步骤见 [iOS 安装指南](docs/ios-selfsign.zh-CN.md)。
-2. 填写控制器地址和密钥。需要配置管理功能时，再填写 SSH 密码及端口（默认 `22`）。
-3. 点「继续」尝试识别代理软件。也可在连接表单手动选择「代理后端」。完成偏好设置后进入首页。
+2. 首次打开时阅读并同意协议，在「使用偏好」中选择外观，也可导入已有的 Proxly 配置备份。
+3. 在「连接设置」中填写设备信息。可先点「测试连接」，再点「完成设置」保存并进入首页。
 
 之后可在「设置 → 控制器设置」新增或切换设备，修改当前设备的连接信息和代理后端。详细操作见 [使用指南](docs/dashboard.zh-CN.md)。
 
@@ -30,10 +30,11 @@ Proxly 连接你自行部署的 OpenClash、Nikki 或兼容 Clash/Mihomo API 的
 | 连接 | 使用内置 Zashboard，手机和平板均采用卡片布局，内容自定义自动保存 |
 | 快捷设置 | 按软件支持范围调整代理模式、DNS、流量接管、区域绕过等选项 |
 | 配置管理 | 切换、编辑、上传、重命名、导出和删除受支持的 YAML 文件 |
+| 应用配置备份 | 以 JSON 导入或导出应用偏好、首页布局和设备档案，凭据留在本机 |
 | 维护与更新 | 重启代理服务、清理 DNS 缓存、关闭连接，以及应用和面板更新。iOS 可将更新 IPA 下载到「文件」 |
 | 界面 | 简体中文、英语，跟随系统、浅色和深色主题；支持平板横竖屏 |
 
-OpenClash 和 Nikki 提供专用适配，其他兼容控制器使用 Mihomo 通用配置。通用配置提供控制器 API 功能，不提供 SSH 配置管理和服务重启。不适用的功能自动隐藏，首页布局偏好保留。各软件差异见 [适配范围](docs/dashboard.zh-CN.md#适配范围)。
+OpenClash、Nikki 和 Mihomo 通用配置共用 Zashboard。通用配置提供控制器 API 功能，不提供 SSH 配置管理和服务重启。sing-box 和 PassWall 暂停手动选择，可用的设备档案仅显示「首页」和「设置」。各软件差异见 [适配范围](docs/dashboard.zh-CN.md#适配范围)。
 
 ## 兼容要求
 
@@ -46,7 +47,7 @@ OpenClash 和 Nikki 提供专用适配，其他兼容控制器使用 Mihomo 通�
 
 ## 文档与参与
 
-- [使用指南](docs/dashboard.zh-CN.md)：连接设置、首页、软件适配、YAML 管理与故障处理。
+- [使用指南](docs/dashboard.zh-CN.md)涵盖首次设置、首页、软件适配、备份与恢复及故障处理。
 - [Zashboard](docs/bundled-zashboard.md)：面板布局、配置导入和资源维护。
 - [构建指南](docs/mobile-builds.zh-CN.md)：双端打包、Android 签名和产物核验。
 - [贡献指南](CONTRIBUTING.md)：开发环境、目录结构、代码与文档约定。
