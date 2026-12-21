@@ -8,13 +8,15 @@ Proxly bundles Zashboard; no dashboard files need to be deployed on the router. 
 
 Phones use the mobile layout; Android tablets and iPads use the desktop layout. Embedded tabs hide web navigation and the overview sidebar; the standalone console retains them. Connections use cards on phones and tablets, with the same customizable defaults.
 
-Card fields, table columns, and chain display are saved per controller profile, with separate settings for phone and tablet layouts. The app manages display mode and sorting, and imports preserve connection content settings. Once optional settings are visible, use Advanced options to switch between native and web Connections. See [Optional settings](dashboard.en.md#optional-settings).
+Card fields, table columns, and chain display are saved per controller profile, with separate settings for phone and tablet layouts. The app manages display mode and sorting, and imports preserve connection content settings. The Proxy and Connections tabs use the bundled panel for OpenClash, Nikki, and generic Mihomo configurations.
 
 The iOS Proxy page supports native history-back gestures from Rules to Proxy. Horizontal page swipes inside the panel are disabled; use page buttons or app navigation.
 
 ## Importing settings
 
-The top-right import entry on Proxy offers two sources:
+Use the import control at the top right of Proxy to restore Zashboard panel preferences for the active controller. To back up app preferences, the Home layout, or device profiles, see [app configuration backup](dashboard.en.md#backup-and-restore).
+
+The panel supports two import sources.
 
 - **From core**: reads the controller's `/storage/zashboard` endpoint, requiring core support and saved settings.
 - **From local JS file**: accepts Zashboard JSON data with `.json` or `.js` extensions; it does not execute JavaScript programs.
@@ -40,7 +42,7 @@ Check, download, and install panel updates in Advanced options. SHA-256 and ZIP 
 | Distribution | Official `dist.zip` |
 | SHA-256 | `1f91c014e61e768240a86ad0a9bd565b247ec5a0e26b125fb5d19076682905b7` |
 
-Keep upstream distribution assets and the MIT license in `assets/web_panel/` unchanged. Adapt theme, authentication, navigation, fonts, and device layout through app-side scripts rather than editing minified JavaScript. See [bundled fonts](../assets/fonts/README.en.md) for flag-font provenance.
+Keep upstream distribution assets and the MIT license in `assets/web_panel/`. The local server answers the bundled panel's original Twemoji flag-font request with the identical `ProxlyFlags.woff2` file so the package carries a single copy. Adapt theme, authentication, navigation, fonts, and device layout through app-side scripts. See [bundled fonts](../assets/fonts/README.en.md) for flag-font provenance.
 
 Preserve these constraints:
 

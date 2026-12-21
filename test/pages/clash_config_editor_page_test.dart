@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:proxly/widgets/app_buttons.dart';
 import 'package:proxly/l10n/app_locale.dart';
 import 'package:proxly/pages/clash_config_editor_page.dart';
 import 'package:proxly/widgets/yaml_file_dialogs.dart';
@@ -609,14 +611,14 @@ tail: true''');
       await tester.pumpAndSettle();
       expect(
           tester
-              .widget<IconButton>(
+              .widget<AppIconButton>(
                 find.byKey(const ValueKey('yaml_editor_save')),
               )
               .onPressed,
           isNull);
       await tester.tap(find.byIcon(Icons.arrow_back_rounded));
       await tester.pumpAndSettle();
-      expect(find.text('保存修改？'), findsNothing);
+      expect(find.text('保存对配置的修改？'), findsNothing);
       expect(find.byType(ClashConfigEditorPage), findsNothing);
       expect(editorResult, isFalse);
       expect(writes, 0);
@@ -642,14 +644,24 @@ tail: true''');
     await tester.pump();
     expect(
         tester
-            .widget<IconButton>(
+            .widget<AppIconButton>(
               find.byKey(const ValueKey('yaml_editor_save')),
             )
             .onPressed,
         isNotNull);
     await tester.tap(find.byIcon(Icons.arrow_back_rounded));
     await tester.pumpAndSettle();
-    expect(find.text('保存修改？'), findsOneWidget);
+    expect(find.text('保存对配置的修改？'), findsOneWidget);
+    expect(find.text('保存并退出'), findsOneWidget);
+    expect(find.textContaining('test.yaml\n'), findsOneWidget);
+    expect(tester.getCenter(find.text('继续编辑')).dy,
+        tester.getCenter(find.text('放弃修改')).dy);
+    expect(
+        tester
+            .widget<AppActionButton>(
+                find.widgetWithText(AppActionButton, '放弃修改'))
+            .variant,
+        AppButtonVariant.dangerText);
     await tester.tap(find.text('继续编辑'));
     await tester.pumpAndSettle();
     controller.undo();
@@ -657,7 +669,7 @@ tail: true''');
     expect(controller.text, 'mode: rule\n');
     expect(
         tester
-            .widget<IconButton>(
+            .widget<AppIconButton>(
               find.byKey(const ValueKey('yaml_editor_save')),
             )
             .onPressed,
@@ -684,7 +696,7 @@ tail: true''');
     expect(tester.widget<CodeEditor>(find.byType(CodeEditor)).readOnly, isTrue);
     expect(
         tester
-            .widget<IconButton>(
+            .widget<AppIconButton>(
               find.byKey(const ValueKey('yaml_editor_save')),
             )
             .onPressed,
@@ -748,7 +760,12 @@ tail: true''');
     await tester.pump();
     await tester.pump();
     expect(written, 'mode: global');
-    expect(find.text('已保存 test.yaml'), findsOneWidget);
+    expect(find.text('已保存 test.yaml'), findsNothing);
+    expect(find.byKey(const ValueKey('yaml_editor_saved')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('yaml_editor_save_icon')), findsOneWidget);
+    expect(find.byKey(const ValueKey('yaml_editor_saved')), findsNothing);
     expect(find.text('立即重启'), findsNothing);
     expect(find.textContaining('重启 OpenClash 后生效'), findsNothing);
 
@@ -999,7 +1016,7 @@ tail: true''');
     expect(find.text('Encoding: UTF-8'), findsOneWidget);
     expect(
       tester
-          .widget<IconButton>(
+          .widget<AppIconButton>(
             find.byKey(const ValueKey('yaml_editor_save')),
           )
           .onPressed,
@@ -1026,7 +1043,7 @@ tail: true''');
     expect(find.byKey(const ValueKey('yaml_editor_saving')), findsOneWidget);
     expect(
       tester
-          .widget<IconButton>(
+          .widget<AppIconButton>(
             find.byKey(const ValueKey('yaml_editor_save')),
           )
           .onPressed,
@@ -1277,10 +1294,19 @@ tail: true''');
     expect(tester.getRect(surface).left, 0);
     expect(tester.getRect(surface).right, 360);
     expect(tester.getRect(shortcutBar).bottom, closeTo(776, 1));
+    expect(tester.getRect(surface).bottom, tester.getRect(shortcutBar).top);
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      expect(
+          MediaQuery.paddingOf(tester.element(find.byType(CodeEditor))).bottom,
+          0);
+    }
 
     await tester.pumpWidget(editor(240, systemBottomInset: 24));
     await tester.pump(const Duration(milliseconds: 200));
     expect(tester.getRect(shortcutBar).bottom, closeTo(560, 1));
+    await tester.pumpWidget(editor(0, systemBottomInset: 24));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.getRect(surface).bottom, closeTo(696, 1));
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());

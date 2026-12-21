@@ -28,8 +28,8 @@ class DashboardCardHeader extends StatelessWidget {
     return Row(
       children: [
         Container(
-          width: 36,
-          height: 36,
+          width: AppControlLayout.rowIconBox,
+          height: AppControlLayout.rowIconBox,
           decoration: BoxDecoration(
             color: palette.inputBackground,
             borderRadius: BorderRadius.circular(10),
@@ -45,7 +45,7 @@ class DashboardCardHeader extends StatelessWidget {
                     key: iconKey, size: 20, color: palette.textSecondary),
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: AppControlLayout.rowGap),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

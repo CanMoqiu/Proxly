@@ -21,7 +21,7 @@ shasum -a 256 FILE.ipa
 
 ## 更新与续签
 
-从 26.11.2 起，可在更新提醒中点「下载 IPA」。下载完成后，在系统「文件」中打开「我的 iPhone」或「我的 iPad」下的 `Proxly/Downloads`，将 IPA 导入自签工具。也可以从 Releases 手动下载。
+在更新提醒中点「下载 IPA」。下载完成后，点「分享 IPA」可通过系统分享面板将文件交给支持接收 IPA 的自签工具。也可以在系统「文件」中打开「我的 iPhone」或「我的 iPad」下的 `Proxly/Downloads`，再从自签工具导入，或从 Releases 手动下载。
 
 覆盖安装时沿用实际 Bundle ID、签名身份和 Keychain 访问配置。工程 Bundle ID 为 `top.canmoqiu.proxly`。卸载或更换签名配置可能影响本地设置和凭据访问。证书有效期和续签方式取决于自签工具。自行编译见 [双端构建指南](mobile-builds.zh-CN.md)。
 

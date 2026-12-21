@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'app_buttons.dart';
 import '../l10n/app_locale.dart';
 import '../services/app_platform.dart';
 import '../services/app_version.dart';
@@ -26,9 +28,10 @@ class UpdateDialog extends StatefulWidget {
 }
 
 class _UpdateDialogState extends State<UpdateDialog> {
+  static const _ipaShareChannel = MethodChannel('proxly/ipa_share');
   bool _busy = false;
   bool _downloading = false;
-  bool _ipaSaved = false;
+  String? _savedIpaPath;
   double _progress = 0;
   String? _error;
   final _cancelled = ValueNotifier(false);
@@ -81,7 +84,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
           final info = widget.info;
           if (AppPlatform.isIOS) {
-            await _updateService.downloadIpa(
+            final file = await _updateService.downloadIpa(
               info.ipaUrl,
               info.tag,
               info.sha256,
@@ -91,7 +94,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
             if (mounted && !_cancelled.value) {
               setState(() {
                 _downloading = false;
-                _ipaSaved = true;
+                _savedIpaPath = file.path;
               });
             }
             return;
@@ -117,6 +120,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
         }
       });
 
+  Future<void> _shareIpa(String path) => _perform(
+        () => _ipaShareChannel.invokeMethod<void>('shareIpa', path),
+      );
+
   Future<void> _skipVersion() => _perform(() async {
         await _updateService.skipVersion(widget.info.tag);
         if (mounted && !_cancelled.value) AppPopup.close(context);
@@ -140,7 +147,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
     AppLocaleScope.watch(context);
     final palette = AppPalette.of(context);
     final version = displayAppVersion(widget.info.tag);
-    final title = switch ((_ipaSaved, _downloading)) {
+    final savedIpa = _savedIpaPath;
+    final title = switch ((savedIpa != null, _downloading)) {
       (true, _) => '下载完成',
       (_, true) => '正在下载 $version',
       _ => '发现新版本 $version',
@@ -155,7 +163,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (_ipaSaved)
+                if (savedIpa != null)
                   Text(tr('已保存到「文件」中的 Proxly/Downloads。请用自签工具安装。'))
                 else if (_downloading)
                   _DownloadingContent(
@@ -169,23 +177,41 @@ class _UpdateDialogState extends State<UpdateDialog> {
                   Text(_error!, style: TextStyle(color: palette.error)),
                 if (_busy && !_downloading) const LinearProgressIndicator(),
               ]),
-          actions: _ipaSaved
-              ? [FilledButton(onPressed: _cancel, child: Text(tr('完成')))]
+          actions: savedIpa != null
+              ? [
+                  AppActionButton(
+                    variant: AppButtonVariant.text,
+                    onPressed: _busy ? null : _cancel,
+                    child: Text(tr('完成')),
+                  ),
+                  AppActionButton(
+                    onPressed: _busy ? null : () => _shareIpa(savedIpa),
+                    child: Text(tr('分享 IPA')),
+                  ),
+                ]
               : _downloading
                   ? [
-                      TextButton(onPressed: _cancel, child: Text(tr('取消下载'))),
+                      AppActionButton(
+                          variant: AppButtonVariant.text,
+                          onPressed: _cancel,
+                          child: Text(tr('取消下载'))),
                     ]
                   : [
                       if (widget.autoTriggered) ...[
-                        TextButton(
+                        AppActionButton(
+                            variant: AppButtonVariant.text,
                             onPressed: _busy ? null : _disableAutomaticChecks,
                             child: Text(tr('关闭更新检测'))),
-                        TextButton(
+                        AppActionButton(
+                            variant: AppButtonVariant.text,
                             onPressed: _busy ? null : _skipVersion,
                             child: Text(tr('跳过此版本'))),
                       ] else
-                        TextButton(onPressed: _cancel, child: Text(tr('取消'))),
-                      FilledButton(
+                        AppActionButton(
+                            variant: AppButtonVariant.text,
+                            onPressed: _cancel,
+                            child: Text(tr('取消'))),
+                      AppActionButton(
                           onPressed: _busy ? null : _startDownload,
                           child:
                               Text(tr(AppPlatform.isIOS ? '下载 IPA' : '立即更新'))),

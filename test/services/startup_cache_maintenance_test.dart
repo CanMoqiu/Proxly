@@ -141,6 +141,60 @@ void main() {
     expect(cleared, 1);
   });
 
+  test('manual HTTP cleanup shares active work and updates the cleanup date',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final pending = Completer<void>();
+    var calls = 0;
+    final now = DateTime(2026, 12, 19);
+    final maintenance = StartupCacheMaintenance(
+      now: now,
+      clearHttpCache: () {
+        calls++;
+        return pending.future;
+      },
+    );
+    final first = maintenance.clearPanelHttpCache();
+    final second = maintenance.clearPanelHttpCache();
+    expect(second, same(first));
+    pending.complete();
+    await first;
+    await maintenance.prepareWebView();
+    expect(calls, 1);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt('http_cache_cleaned_at'), now.millisecondsSinceEpoch);
+  });
+
+  test(
+      'automatic preferences leave manual cleanup and old APK handling available',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    var apkCalls = 0;
+    var panelCalls = 0;
+    var webCalls = 0;
+    final maintenance = StartupCacheMaintenance(
+      cleanupApk: () async {
+        apkCalls++;
+      },
+      cleanupPanel: () async {
+        panelCalls++;
+      },
+      clearHttpCache: () async {
+        webCalls++;
+      },
+    );
+    await maintenance.setAutomaticWebCacheCleanup(false);
+    await maintenance.setAutomaticTemporaryFileCleanup(false);
+    await maintenance.cleanFiles();
+    await maintenance.prepareWebView();
+    expect([apkCalls, panelCalls, webCalls], [1, 0, 0]);
+    await maintenance.clearPanelHttpCache();
+    expect(webCalls, 1);
+    await maintenance.setAutomaticTemporaryFileCleanup(true);
+    await maintenance.cleanFiles();
+    expect([apkCalls, panelCalls, webCalls], [2, 1, 1]);
+  });
+
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     testWidgets('$platform slow cache plugin cannot indefinitely block startup',
         (tester) async {

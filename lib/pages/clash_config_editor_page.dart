@@ -1,3 +1,4 @@
+import '../widgets/app_buttons.dart';
 import '../widgets/app_popup.dart';
 import 'dart:async';
 import 'dart:collection';
@@ -80,6 +81,15 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
   bool _loading = true;
   bool _fileLoaded = false;
   bool _saving = false;
+  bool _saved = false;
+  Timer? _savedTimer;
+  bool _offeringSftp = false;
+
+  void _resetSaved() {
+    _savedTimer?.cancel();
+    _saved = false;
+  }
+
   bool _dirty = false;
   bool _savedDuringSession = false;
   final Set<String> _modifiedPaths = {};
@@ -132,6 +142,7 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
   @override
   void dispose() {
     _selectionToolbarController.hide(context);
+    _resetSaved();
     disposeTransientFeedback();
     _editorController.dispose();
     _editorScrollController.dispose();
@@ -176,11 +187,13 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
       _lineCount = nextLineCount;
       _cursorLine = cursor.line;
       _cursorColumn = cursor.column;
+      if (nextDirty) _resetSaved();
       _dirty = nextDirty;
     });
   }
 
   void _setEditorText(String value) {
+    _resetSaved();
     _updatingEditorText = true;
     _editorController.text = value;
     _editorController.clearHistory();
@@ -240,7 +253,8 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
   }
 
   Future<bool> _saveFile() async {
-    if (_saving || _loading || !_fileLoaded) return false;
+    if (_saving || _loading || !_fileLoaded || !_dirty) return false;
+    final written = _editorController.text;
     setState(() {
       _saving = true;
       _clearEditorFeedback();
@@ -248,18 +262,22 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
     try {
       await (widget.writeFile ?? ClashConfigFileService.writeTextFile)(
         _file!.path,
-        _editorController.text,
+        written,
       );
       if (!mounted) return true;
       setState(() {
-        _savedText = _editorController.text;
+        _savedText = written;
         _sftpIssue = null;
-        _dirty = false;
+        _dirty = _editorController.text != written;
         _savedDuringSession = true;
         _modifiedPaths.add(_file!.path);
-        _message = '已保存 ${_file!.name}';
+        _resetSaved();
+        _saved = !_dirty;
       });
-      _scheduleEditorFeedback(isError: false);
+      if (_dirty) return false;
+      _savedTimer = Timer(const Duration(seconds: 3), () {
+        if (mounted) setState(() => _saved = false);
+      });
       return true;
     } catch (e) {
       if (!mounted) return false;
@@ -309,27 +327,45 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
     }
   }
 
-  Future<bool> _confirmPendingChanges() async {
+  Future<bool> _confirmPendingChanges({bool exiting = false}) async {
     if (!_dirty) return true;
 
     final choice = await AppPopup.dialog<_ExitChoice>(
       context: context,
       builder: (context) => AppDialog(
-        title: Text(tr('保存修改？')),
-        content: Text(tr('当前 YAML 配置有未保存修改，继续前要保存吗？')),
+        title: Text(tr('保存对配置的修改？')),
+        content: Text('${_file!.name}\n${tr('放弃后将无法恢复未保存的修改。')}'),
         actions: [
-          TextButton(
-            onPressed: () => AppPopup.close(context, _ExitChoice.cancel),
-            child: Text(tr('继续编辑')),
-          ),
-          TextButton(
-            onPressed: () => AppPopup.close(context, _ExitChoice.discard),
-            child: Text(tr('放弃修改')),
-          ),
-          FilledButton(
-            onPressed: () => AppPopup.close(context, _ExitChoice.save),
-            child: Text(tr('保存并继续')),
-          ),
+          SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  OverflowBar(
+                    alignment: MainAxisAlignment.spaceEvenly,
+                    overflowAlignment: OverflowBarAlignment.center,
+                    children: [
+                      AppActionButton(
+                        variant: AppButtonVariant.text,
+                        onPressed: () =>
+                            AppPopup.close(context, _ExitChoice.cancel),
+                        child: Text(tr('继续编辑')),
+                      ),
+                      AppActionButton(
+                        variant: AppButtonVariant.dangerText,
+                        onPressed: () =>
+                            AppPopup.close(context, _ExitChoice.discard),
+                        child: Text(tr('放弃修改')),
+                      ),
+                    ],
+                  ),
+                  AppActionButton(
+                    onPressed: () => AppPopup.close(context, _ExitChoice.save),
+                    child: Text(tr(exiting ? '保存并退出' : '保存并切换')),
+                  ),
+                ],
+              )),
         ],
       ),
     );
@@ -345,7 +381,7 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
     if (_saving || _managing) return;
     setState(() => _managing = true);
     try {
-      if (!await _confirmPendingChanges() || !mounted) return;
+      if (!await _confirmPendingChanges(exiting: true) || !mounted) return;
       if (await _needsRestartReminder()) {
         if (!mounted) return;
         final restart = await AppPopup.dialog<bool>(
@@ -388,7 +424,7 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
     } catch (_) {
       if (mounted) {
         AppFeedback.showSnackBar(context, tr('无法确认当前配置；若修改了运行配置，请稍后手动重启代理服务'),
-            tone: AppFeedbackTone.error, dismissOnRouteChange: false);
+            tone: AppFeedbackTone.error);
       }
       return false;
     } finally {
@@ -493,7 +529,12 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
       });
 
   String _formatError(String action, Object error) {
-    if (error is SftpSupportIssue) _sftpIssue = error;
+    if (error is SftpSupportIssue) {
+      _sftpIssue = error;
+      if (error.canInstall && !_offeringSftp) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _offerSftp(error));
+      }
+    }
     if (error is SshPasswordRequiredException) {
       return '请先在设置页填写 SSH 密码';
     }
@@ -501,13 +542,36 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
     return '$action失败：$detail';
   }
 
+  Future<void> _offerSftp(SftpSupportIssue issue) async {
+    if (!mounted ||
+        _offeringSftp ||
+        _managing ||
+        _loading ||
+        _saving ||
+        !identical(issue, _sftpIssue) ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _offeringSftp = true;
+    try {
+      if (await SftpSupportNotice.offer(context, issue) &&
+          mounted &&
+          identical(issue, _sftpIssue) &&
+          await SftpSupportNotice.confirm(context, issue) &&
+          mounted &&
+          identical(issue, _sftpIssue)) {
+        await _recoverSftp(install: true);
+      }
+    } finally {
+      _offeringSftp = false;
+    }
+  }
+
   Future<void> _recoverSftp({required bool install}) => _manage(() async {
         final issue = _sftpIssue;
         if (issue == null) return;
         if (install) {
-          if (!await SftpSupportNotice.confirm(context, issue) || !mounted) {
-            return;
-          }
+          if (!issue.canInstall) return;
           await (widget.installSftp ??
               ClashConfigFileService.installSftpSupport)(issue);
         } else {
@@ -560,14 +624,16 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
           ),
           elevation: 0,
           scrolledUnderElevation: 0,
-          leading: IconButton(
+          leading: AppIconButton(
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
             icon: const Icon(
               Icons.arrow_back_rounded,
               color: _YamlEditorSurface._text,
             ),
             onPressed: _handleExit,
           ),
-          title: TextButton(
+          title: AppActionButton(
+            variant: AppButtonVariant.text,
             key: const ValueKey('yaml_editor_file_picker'),
             onPressed: _loading || _saving || _managing ? null : _chooseFile,
             child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -589,10 +655,11 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
               dirty: _dirty,
               loading: _loading,
               saving: _saving,
+              saved: _saved,
               enabled: _fileLoaded && !_managing,
               onSave: _saveFile,
             ),
-            IconButton(
+            AppIconButton(
               key: const ValueKey('yaml_editor_file_actions'),
               tooltip: tr('文件管理'),
               icon: const Icon(Icons.more_vert_rounded),
@@ -630,7 +697,6 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
                   SftpSupportNotice(
                     issue: _sftpIssue!,
                     busy: _managing || _loading || _saving,
-                    onInstall: () => _recoverSftp(install: true),
                     onRetry: () => _recoverSftp(install: false),
                   ),
                 if (_error != null &&
@@ -653,17 +719,21 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
                     compact: true,
                   ),
                 Expanded(
-                  child: _YamlEditorSurface(
-                    controller: _editorController,
-                    scrollController: _editorScrollController,
-                    horizontalScrollController:
-                        _editorHorizontalScrollController,
-                    focusNode: _editorFocusNode,
-                    toolbarController: _selectionToolbarController,
-                    loading: _loading,
-                    enabled: _fileLoaded && !_saving && !_managing,
-                    cursorLine: _cursorLine,
-                  ),
+                  // The outer padding already consumes the bottom safe area.
+                  child: MediaQuery.removePadding(
+                      context: context,
+                      removeBottom: AppPlatform.isIOS,
+                      child: _YamlEditorSurface(
+                        controller: _editorController,
+                        scrollController: _editorScrollController,
+                        horizontalScrollController:
+                            _editorHorizontalScrollController,
+                        focusNode: _editorFocusNode,
+                        toolbarController: _selectionToolbarController,
+                        loading: _loading,
+                        enabled: _fileLoaded && !_saving && !_managing,
+                        cursorLine: _cursorLine,
+                      )),
                 ),
                 YamlEditorShortcutBar(
                   controller: _editorController,
@@ -747,6 +817,7 @@ class YamlEditorSaveButton extends StatelessWidget {
   final bool dirty;
   final bool loading;
   final bool saving;
+  final bool saved;
   final bool enabled;
   final VoidCallback onSave;
 
@@ -755,6 +826,7 @@ class YamlEditorSaveButton extends StatelessWidget {
     required this.dirty,
     required this.loading,
     required this.saving,
+    this.saved = false,
     required this.enabled,
     required this.onSave,
   });
@@ -762,26 +834,37 @@ class YamlEditorSaveButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final canSave = dirty && !loading && !saving && enabled;
-    return IconButton(
-      key: const ValueKey('yaml_editor_save'),
-      tooltip: tr('保存'),
-      icon: saving
-          ? const SizedBox(
-              key: ValueKey('yaml_editor_saving'),
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Colors.white,
-              ),
-            )
-          : Icon(
-              Icons.save_rounded,
-              key: const ValueKey('yaml_editor_save_icon'),
-              color: dirty ? Colors.white : _YamlEditorSurface._muted,
-            ),
-      onPressed: canSave ? onSave : null,
-    );
+    return Semantics(
+        liveRegion: saved,
+        child: AppIconButton(
+          key: const ValueKey('yaml_editor_save'),
+          tooltip: tr(saved ? '已保存' : '保存'),
+          icon: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 160),
+            child: saving
+                ? const SizedBox(
+                    key: ValueKey('yaml_editor_saving'),
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : saved
+                    ? const Icon(
+                        Icons.check_rounded,
+                        key: ValueKey('yaml_editor_saved'),
+                        color: Colors.white,
+                      )
+                    : Icon(
+                        Icons.save_rounded,
+                        key: const ValueKey('yaml_editor_save_icon'),
+                        color: dirty ? Colors.white : _YamlEditorSurface._muted,
+                      ),
+          ),
+          onPressed: canSave ? onSave : null,
+        ));
   }
 }
 
@@ -2117,7 +2200,7 @@ class _EditorTextKey extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Material(
           color: Colors.transparent,
-          child: InkWell(
+          child: AppInkWell(
             canRequestFocus: false,
             onTap: enabled ? onPressed : null,
             borderRadius: BorderRadius.circular(4),
@@ -2282,13 +2365,13 @@ class _InfoBanner extends StatelessWidget {
           ),
           if (actionLabel != null && onAction != null) ...[
             const SizedBox(width: 10),
-            TextButton(
+            AppActionButton(
+              variant: AppButtonVariant.text,
               onPressed: onAction,
               style: TextButton.styleFrom(
                 foregroundColor: color,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(0, 32),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                minimumSize: const Size(0, AppControlLayout.touchTarget),
               ),
               child: AdaptiveSingleLineText(tr(actionLabel!)),
             ),

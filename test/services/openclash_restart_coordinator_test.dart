@@ -42,6 +42,7 @@ void main() {
     await coordinator.restart();
     expect(restarts, 1);
     ConnectionSettingsStore.instance.revision++;
+    expect(coordinator.canRetry, isFalse);
     expect((await coordinator.retryLast()).success, isFalse);
     expect(restarts, 1);
   });

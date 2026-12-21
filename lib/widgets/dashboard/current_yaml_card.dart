@@ -1,3 +1,4 @@
+import '../app_buttons.dart';
 import 'dashboard_card_titles.dart';
 import 'package:flutter/material.dart';
 import '../../l10n/app_locale.dart';
@@ -94,7 +95,7 @@ class CurrentYamlCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              IconButton(
+              AppIconButton(
                 tooltip: tr('刷新当前配置'),
                 style: DashboardButtonStyle.icon,
                 onPressed: loading || operationBusy ? null : onRefresh,
@@ -134,13 +135,14 @@ class CurrentYamlCard extends StatelessWidget {
             )),
             const SizedBox(width: DashboardButtonStyle.spacing),
             Expanded(
-                child: OutlinedButton.icon(
+                child: AppActionButton(
+              variant: AppButtonVariant.secondary,
               key: const ValueKey('current_config_edit'),
               onPressed: operationBusy || loading ? null : onEdit,
               style: DashboardButtonStyle.action,
               icon: const Icon(Icons.edit_outlined,
                   size: DashboardButtonStyle.iconSize),
-              label: AdaptiveSingleLineText(tr('编辑配置')),
+              child: AdaptiveSingleLineText(tr('编辑配置')),
             ))
           ]),
         ],

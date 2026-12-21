@@ -53,7 +53,9 @@ class RouterDetectionSession extends ChangeNotifier {
         _repeat = true;
         return;
       }
-      if (settings.host.isEmpty) return;
+      if (settings.host.isEmpty || !settings.routerTool.supportsClashApi) {
+        return;
+      }
       final revision = store.revision;
       final keepBackend = store.hasTemporaryBackendSelection(settings.deviceId);
       final connection = ControllerConnectionState.instance;
@@ -63,7 +65,8 @@ class RouterDetectionSession extends ChangeNotifier {
         result = await _detector.detect(
             host: settings.host,
             token: settings.token,
-            sshPassword: keepBackend ? '' : settings.sshPassword,
+            sshPassword:
+                keepBackend || store.isDemo ? '' : settings.sshPassword,
             sshPort: settings.sshPort);
       } catch (error) {
         // Connection failure does not identify a generic controller or request a choice.

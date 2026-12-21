@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:proxly/l10n/app_locale.dart';
 import 'package:proxly/pages/developer_options_page.dart';
+import 'package:proxly/services/openclash_restart_coordinator.dart';
 import 'package:proxly/services/optional_settings_visibility.dart';
 import 'package:proxly/services/web_panel_service.dart';
 import 'package:proxly/services/web_panel_update_session.dart';
@@ -19,8 +23,7 @@ void main() {
     session.notifyListeners();
   });
 
-  testWidgets(
-      'language precedes connection display and proxy software is absent',
+  testWidgets('language precedes panel updates and the old pickers are absent',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'app_language': 'zh_CN',
@@ -40,13 +43,52 @@ void main() {
     expect(find.text('高级选项'), findsOneWidget);
     expect(find.text('开发者选项'), findsNothing);
     expect(find.byType(AppLanguagePicker), findsOneWidget);
+    expect(find.text('导入应用配置'), findsOneWidget);
+    expect(find.text('导出应用配置'), findsOneWidget);
+    for (final (title, icon) in [
+      ('导入应用配置', Icons.file_open_outlined),
+      ('导出应用配置', Icons.outbox_rounded),
+    ]) {
+      final tile = find.ancestor(
+        of: find.text(title),
+        matching: find.byType(ListTile),
+      );
+      expect(tester.getSize(tile).height, 64);
+      expect(
+        find.descendant(of: tile, matching: find.byIcon(icon)),
+        findsOneWidget,
+      );
+    }
+    Material cardFor(String title) => tester.widget<Material>(find
+        .ancestor(
+          of: find.text(title),
+          matching: find.byWidgetPredicate((widget) =>
+              widget is Material && widget.shape is RoundedRectangleBorder),
+        )
+        .first);
+    expect(cardFor('导入应用配置'), same(cardFor('导出应用配置')));
+    expect(cardFor('导入应用配置'), isNot(same(cardFor('应用语言'))));
 
     final consoleY = tester.getTopLeft(find.text('显示控制台按钮')).dy;
     final languageY = tester.getTopLeft(find.text('应用语言')).dy;
-    final connectionsY = tester.getTopLeft(find.text('连接 Tab 内容')).dy;
+    final panelUpdateY = tester.getTopLeft(find.text('Zashboard 面板更新')).dy;
 
     expect(consoleY, lessThan(languageY));
-    expect(languageY, lessThan(connectionsY));
+    final logTile = find.widgetWithText(ListTile, '重启前清空代理日志');
+    final logSwitch =
+        find.descendant(of: logTile, matching: find.byType(Switch));
+    final logY = tester.getTopLeft(logTile).dy;
+    expect(logY, greaterThan(consoleY));
+    expect(logY, lessThan(tester.getTopLeft(find.text('SSH 设备信任')).dy));
+    expect(tester.widget<Switch>(logSwitch).value, isTrue);
+    await tester.tap(logSwitch);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(logSwitch).value, isFalse);
+    final prefs = await SharedPreferences.getInstance();
+    expect(OptionalSettingsVisibility.read(prefs), isTrue);
+    expect(OpenClashRestartCoordinator.readManualLogCleanup(prefs), isFalse);
+    expect(languageY, lessThan(panelUpdateY));
+    expect(find.text('连接 Tab 内容'), findsNothing);
     expect(find.text('代理软件'), findsNothing);
   });
 
@@ -72,13 +114,82 @@ void main() {
         of: find.byType(AppLanguagePicker),
         matching: find.byType(AppSettingPickerRow));
     expect(picker.right, closeTo(tester.getRect(languageRow).right, 0.01));
-    expect(
-        find.descendant(
-            of: find.byType(AppLanguagePicker),
-            matching: find.byType(AppSelectionPicker)),
-        findsOneWidget);
+    final selection = find.descendant(
+        of: find.byType(AppLanguagePicker),
+        matching: find.byType(AppSelectionPicker));
+    expect(selection, findsOneWidget);
+    final capsule = find.descendant(
+      of: selection,
+      matching: find.byWidgetPredicate((widget) =>
+          widget is Container &&
+          widget.decoration is BoxDecoration &&
+          (widget.decoration as BoxDecoration).border != null),
+    );
+    expect(tester.getSize(capsule).height, closeTo(36, 0.01));
+    final ink = find.descendant(of: selection, matching: find.byType(InkWell));
+    expect(tester.getRect(ink), tester.getRect(capsule));
+    await tester.tapAt(tester.getTopLeft(selection) + const Offset(20, 2));
+    await tester.pumpAndSettle();
+    expect(find.text('English'), findsOneWidget);
+    Navigator.of(tester.element(selection)).pop();
+    await tester.pumpAndSettle();
+    expect(tester.getSize(selection).height, greaterThanOrEqualTo(48));
+    final label = find.descendant(
+      of: selection,
+      matching: find.text('简体中文'),
+    );
+    final chevron = find.descendant(
+      of: selection,
+      matching: find.byType(AppPickerChevron),
+    );
+    expect(tester.getCenter(label).dy,
+        closeTo(tester.getCenter(chevron).dy - 1, 0.01));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('iOS export waits for the save picker result', (tester) async {
+    SharedPreferences.setMockInitialValues({'app_language': 'zh_CN'});
+    await AppLocaleController.instance.load();
+    const channel = MethodChannel('proxly/file_export');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final responses = <Completer<bool>>[];
+    messenger.setMockMethodCallHandler(channel, (call) {
+      expect(call.method, 'saveFile');
+      final arguments = call.arguments as Map;
+      expect(arguments['name'], 'Proxly-Configuration.json');
+      expect(arguments['bytes'], isNotEmpty);
+      final response = Completer<bool>();
+      responses.add(response);
+      return response.future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(AppLocaleScope(
+      controller: AppLocaleController.instance,
+      child: const MaterialApp(home: DeveloperOptionsPage()),
+    ));
+    await tester.pumpAndSettle();
+    final export = find.text('导出应用配置');
+    final success = find.text('应用配置已导出');
+    await tester.ensureVisible(export);
+    await tester.tap(export);
+    await tester.pump();
+    expect(responses, hasLength(1));
+    expect(success, findsNothing);
+
+    responses[0].complete(false);
+    await tester.pumpAndSettle();
+    expect(success, findsNothing);
+    await tester.tap(export);
+    await tester.pump();
+    expect(responses, hasLength(2));
+    expect(success, findsNothing);
+
+    responses[1].complete(true);
+    await tester.pumpAndSettle();
+    expect(success, findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('only the two trailing switches toggle their preferences',
       (tester) async {

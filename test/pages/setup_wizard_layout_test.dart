@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter/services.dart';
 import 'package:proxly/app_navigator.dart';
+import 'package:proxly/features/onboarding/setup_theme_preview.dart';
 import 'package:proxly/services/connection_settings_store.dart';
 import 'package:proxly/services/optional_settings_visibility.dart';
 import 'package:proxly/services/router_detection_service.dart';
@@ -26,6 +28,12 @@ Future<void> _acceptAndStartSetup(WidgetTester tester) async {
   await tester.tap(_legalCheckbox);
   await tester.pump();
   await tester.tap(find.text('Get started'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _goToConnection(WidgetTester tester) async {
+  await _acceptAndStartSetup(tester);
+  await tester.tap(find.text('Continue'));
   await tester.pumpAndSettle();
 }
 
@@ -55,6 +63,7 @@ void main() {
 
     final start = find.text('Get started');
     final dialog = find.byType(AppDialog);
+    final preferences = find.byKey(const ValueKey('setup_preferences_scroll'));
     final config = find.byKey(const ValueKey('setup_config_scroll'));
     expect(tester.widget<Checkbox>(_legalCheckbox).value, isFalse);
     expect(tester.getBottomLeft(_legalCheckbox).dy,
@@ -63,6 +72,7 @@ void main() {
     await tester.tap(start);
     await tester.pumpAndSettle();
     expect(dialog, findsOneWidget);
+    expect(preferences.hitTestable(), findsNothing);
     expect(config.hitTestable(), findsNothing);
     await tester.tap(find.text('Disagree'));
     await tester.pumpAndSettle();
@@ -75,7 +85,8 @@ void main() {
       of: dialog,
       matching: find.byKey(const ValueKey('setup_legal_privacy')),
     );
-    await _openLegalDocument(tester, privacy, 'assets/onboarding/privacy.en.md');
+    await _openLegalDocument(
+        tester, privacy, 'assets/onboarding/privacy.en.md');
     expect(tester.widget<Markdown>(find.byType(Markdown)).data,
         contains('How the app uses information'));
     await tester.pageBack();
@@ -84,7 +95,10 @@ void main() {
     await tester.tap(find.text('Agree and continue'));
     await tester.pumpAndSettle();
     expect(dialog, findsNothing);
-    expect(config.hitTestable(), findsOneWidget);
+    expect(preferences.hitTestable(), findsOneWidget);
+    expect(config.hitTestable(), findsNothing);
+    expect(find.text('Import app configuration'), findsOneWidget);
+    expect(find.text('Export app configuration'), findsNothing);
     await tester.tap(find.text('Back'));
     await tester.pumpAndSettle();
     expect(tester.widget<Checkbox>(_legalCheckbox).value, isTrue);
@@ -139,25 +153,115 @@ void main() {
     });
   }
 
+  testWidgets('import stages preferences and devices until setup finishes',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'app_language': 'en',
+      'automatic_update_check_enabled': false,
+    });
+    await AppLocaleController.instance.load();
+    const channel =
+        MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final secrets = <String, String>{};
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      final key = args['key'] as String;
+      if (call.method == 'write') secrets[key] = args['value'] as String;
+      if (call.method == 'read') return secrets[key];
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final backup = Uint8List.fromList(utf8.encode(jsonEncode({
+      'format': 'proxly-app-configuration',
+      'version': 1,
+      'preferences': {
+        'theme_mode': 'dark',
+        'connections_tab_mode': 'native',
+        OptionalSettingsVisibility.preferenceKey: true,
+      },
+      'devices': [
+        {
+          'name': 'Lab',
+          'host': 'lab.local:9095',
+          'sshPort': 2222,
+          'routerTool': 'nikki',
+        },
+        {
+          'name': 'Office',
+          'host': 'office.local:9090',
+          'sshPort': 22,
+          'routerTool': 'generic',
+        },
+      ],
+    })));
+    FilePicker.platform = _BackupFilePicker(backup);
+    final detector = _Detection(() async => const RouterDetectionResult(
+        tool: RouterTool.openClash, core: ProxyCore.mihomo, version: 'test'));
+    await tester.pumpWidget(AppLocaleScope(
+        controller: AppLocaleController.instance,
+        child: MaterialApp(
+            theme: AppTheme.light(),
+            home: SetupWizardPage(detectionService: detector))));
+    await _acceptAndStartSetup(tester);
+    await tester.tap(find.text('Import app configuration'));
+    await tester.pumpAndSettle();
+    final importInDialog = find.descendant(
+        of: find.byType(AppDialog),
+        matching: find.text('Import app configuration'));
+    await tester.tap(importInDialog);
+    await tester.pumpAndSettle();
+
+    final prefs = await SharedPreferences.getInstance();
+    final store = ConnectionSettingsStore.instance;
+    expect(
+        tester.widget<ThemeModeSelector>(find.byType(ThemeModeSelector)).mode,
+        ThemeMode.dark);
+    expect(find.text('Connections page display'), findsNothing);
+    expect(prefs.get('theme_mode'), isNull);
+    expect(await store.loadDevices(), isEmpty);
+    expect(secrets, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('theme_mode_light')));
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    Finder field(String key) => find.byKey(ValueKey(key));
+    String textIn(String key) =>
+        tester.widget<TextField>(field(key)).controller!.text;
+    expect(textIn('controller_name_field'), 'Lab');
+    expect(textIn('controller_address_field'), 'lab.local');
+    expect(textIn('controller_port_field'), '9095');
+    expect(textIn('ssh_port_field'), '2222');
+    expect(textIn('controller_secret_field'), isEmpty);
+    await tester.enterText(field('controller_name_field'), 'My Lab');
+    await tester.enterText(field('controller_secret_field'), 'new-secret');
+    await tester.tap(find.text('Finish setup'));
+    await tester.pump(const Duration(milliseconds: 20));
+
+    final devices = await store.loadDevices();
+    expect(devices.map((device) => device.name), ['My Lab', 'Office']);
+    expect(store.activeDevice?.routerTool, RouterTool.nikki);
+    expect(store.activeDevice?.id, detector.lastSshDeviceId);
+    expect((await store.loadDevice(devices.first.id)).token, 'new-secret');
+    expect((await store.loadDevice(devices.last.id)).token, isEmpty);
+    expect(prefs.getString('theme_mode'), 'light');
+    expect(prefs.getString('connections_tab_mode'), isNull);
+    expect(OptionalSettingsVisibility.read(prefs), isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
-      'next detects software before preferences and preserves a manual choice',
+      'preferences precede controller settings and returning keeps the draft',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'app_language': 'en',
       OptionalSettingsVisibility.preferenceKey: true,
     });
     await AppLocaleController.instance.load();
-    var calls = 0;
-    final service = _Detection(() async {
-      calls++;
-      return const RouterDetectionResult(
-          tool: RouterTool.nikki, core: ProxyCore.mihomo, version: 'v1');
-    });
     await tester.pumpWidget(AppLocaleScope(
         controller: AppLocaleController.instance,
         child: MaterialApp(
-            theme: AppTheme.light(),
-            home: SetupWizardPage(detectionService: service))));
+            theme: AppTheme.light(), home: const SetupWizardPage())));
     final language = find.byType(AppLanguagePicker);
     expect(
         find.descendant(of: language, matching: find.byType(AppPickerChevron)),
@@ -165,6 +269,11 @@ void main() {
     expect(tester.getRect(language).right,
         closeTo(tester.getRect(find.byType(PageView)).right - 32, 0.01));
     await _acceptAndStartSetup(tester);
+    expect(find.text('Preferences'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Appearance')).dy,
+        lessThan(tester.getTopLeft(find.text('Import app configuration')).dy));
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
     expect(find.byType(DropdownButtonFormField<RouterTool>), findsNothing);
     expect(find.text('Identify proxy software and core'), findsNothing);
     final selector = find.byKey(const ValueKey('controller_backend_picker'));
@@ -206,13 +315,7 @@ void main() {
     await tester.tap(sshPort);
     await tester.pumpAndSettle();
     expect(value(sshPort), isEmpty);
-    await tester.tap(find.text('Continue'));
-    await tester.pumpAndSettle();
-    expect(find.text('Preferences'), findsOneWidget);
-    expect(selector, findsNothing);
-    expect(tester.getTopLeft(find.text('Appearance')).dy,
-        lessThan(tester.getTopLeft(find.text('Connections page display')).dy));
-    await tester.tap(find.text('Back'));
+    FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
     expect(value(sshPort), '22');
     await tester.ensureVisible(selector);
@@ -220,46 +323,43 @@ void main() {
     await tester.pumpAndSettle();
     final options = tester.widget<AppOptionsSheet<RouterTool>>(
         find.byType(AppOptionsSheet<RouterTool>));
-    expect(options.selectedValue, RouterTool.nikki);
+    expect(options.selectedValue, isNull);
     expect(options.options.map((option) => option.value), RouterTool.values);
-    expect(service.lastHost, 'router.local:9095');
-    expect(service.lastPassword, 'test-only-password');
-    expect(service.lastPort, 22);
     await tester.tap(find.text('OpenClash'));
     await tester.pumpAndSettle();
     await tester.enterText(port, '9096');
     expect(find.text('OpenClash'), findsOneWidget);
-    await tester.tap(find.text('Continue'));
-    await tester.pumpAndSettle();
-    expect(find.text('Preferences'), findsOneWidget);
     await tester.tap(find.text('Back'));
     await tester.pumpAndSettle();
+    expect(find.text('Preferences'), findsOneWidget);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
     expect(find.text('OpenClash'), findsOneWidget);
-    expect(calls, 2);
+    expect(value(port), '9096');
+    expect(value(sshPort), '22');
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets(
-      'old detection cannot advance changed inputs or duplicate requests',
+  testWidgets('old detection cannot save changed inputs or duplicate requests',
       (tester) async {
     SharedPreferences.setMockInitialValues({'app_language': 'en'});
     await AppLocaleController.instance.load();
     final response = Completer<RouterDetectionResult>();
+    final retry = Completer<RouterDetectionResult>();
     var calls = 0;
     final detector = _Detection(() async {
       calls++;
-      if (calls == 1) return response.future;
-      throw StateError('offline');
+      return calls == 1 ? response.future : retry.future;
     });
     await tester.pumpWidget(AppLocaleScope(
         controller: AppLocaleController.instance,
         child: MaterialApp(
             theme: AppTheme.light(),
             home: SetupWizardPage(detectionService: detector))));
-    await _acceptAndStartSetup(tester);
+    await _goToConnection(tester);
     final address = find.byKey(const ValueKey('controller_address_field'));
     await tester.enterText(address, 'old-router.local:9090');
-    final nextPosition = tester.getCenter(find.text('Continue'));
+    final nextPosition = tester.getCenter(find.text('Finish setup'));
     await tester.tapAt(nextPosition);
     await tester.pump();
     expect(calls, 1);
@@ -272,13 +372,17 @@ void main() {
     response.complete(const RouterDetectionResult(
         tool: RouterTool.nikki, core: ProxyCore.mihomo, version: 'old'));
     await tester.pumpAndSettle();
-    expect(find.text('Preferences'), findsNothing);
-    await tester.tap(find.text('Continue'));
-    await tester.pumpAndSettle();
+    expect(find.text('Connection settings'), findsOneWidget);
+    expect(await ConnectionSettingsStore.instance.loadDevices(), isEmpty);
+    await tester.tap(find.text('Finish setup'));
+    await tester.pump();
     expect(calls, 2);
-    expect(find.text('Preferences'), findsOneWidget);
+    expect(detector.lastHost, 'new-router.local:9090');
     expect(find.byType(AppOptionsSheet<RouterTool>), findsNothing);
     await tester.pumpWidget(const SizedBox());
+    retry.complete(const RouterDetectionResult(
+        tool: RouterTool.generic, core: ProxyCore.unknown, version: 'new'));
+    await tester.pump();
   });
 
   for (final choice in [RouterTool.nikki, RouterTool.generic, null]) {
@@ -327,6 +431,9 @@ void main() {
               theme: AppTheme.light(),
               home: SetupWizardPage(detectionService: detector))));
       await _acceptAndStartSetup(tester);
+      expect(find.text('Connections page display'), findsNothing);
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
       final controllerPort =
           find.byKey(const ValueKey('controller_port_field'));
       final sshPort = find.byKey(const ValueKey('ssh_port_field'));
@@ -373,16 +480,15 @@ void main() {
               findsOneWidget);
         }
       }
-      await tester.tap(find.text('Continue'));
+      await tester.tap(find.text('Finish setup'));
       if (choice == RouterTool.nikki) {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
         expect(find.text('Verify SSH device identity'), findsOneWidget);
         await tester.tap(find.text('Trust and continue'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
       }
-      await tester.pumpAndSettle();
-      expect(find.text('Connections page display'), findsNothing);
-      await tester.tap(find.text('Finish setup'));
       await tester.pump(const Duration(milliseconds: 20));
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('connections_tab_mode'), 'native');
@@ -424,7 +530,7 @@ void main() {
       child:
           MaterialApp(theme: AppTheme.light(), home: const SetupWizardPage()),
     ));
-    await _acceptAndStartSetup(tester);
+    await _goToConnection(tester);
 
     final name = find.byKey(const ValueKey('controller_name_field'));
     final field = tester.widget<TextField>(name);
@@ -464,7 +570,7 @@ void main() {
       child:
           MaterialApp(theme: AppTheme.light(), home: const SetupWizardPage()),
     ));
-    await _acceptAndStartSetup(tester);
+    await _goToConnection(tester);
 
     final form = find.byType(ControllerFormFields);
     expect(find.descendant(of: form, matching: find.byType(Divider)),
@@ -559,7 +665,7 @@ void main() {
     for (final isSetup in [true, false]) {
       if (isSetup) {
         await pumpPage(SetupWizardPage(detectionService: service));
-        await _acceptAndStartSetup(tester);
+        await _goToConnection(tester);
         await tester.enterText(address, 'router.local');
         FocusManager.instance.primaryFocus?.unfocus();
         await tester.pumpAndSettle();
@@ -606,9 +712,9 @@ void main() {
         home: const SetupWizardPage(),
       ),
     ));
-    await _acceptAndStartSetup(tester);
+    await _goToConnection(tester);
     final backBefore = tester.getRect(find.text('Back'));
-    final nextBefore = tester.getRect(find.text('Continue'));
+    final nextBefore = tester.getRect(find.text('Finish setup'));
     final field = find.byKey(const ValueKey('ssh_secret_field'));
     await tester.ensureVisible(field);
     await tester.tap(field);
@@ -617,14 +723,13 @@ void main() {
     tester.view.padding = FakeViewPadding.zero;
     await tester.pumpAndSettle(const Duration(milliseconds: 250));
     expect(tester.getRect(find.text('Back')), backBefore);
-    expect(tester.getRect(find.text('Continue')), nextBefore);
+    expect(tester.getRect(find.text('Finish setup')), nextBefore);
     expect(tester.getBottomLeft(field).dy, lessThanOrEqualTo(480));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('setup rejects invalid SSH ports before preferences',
-      (tester) async {
+  testWidgets('setup rejects invalid SSH ports before saving', (tester) async {
     SharedPreferences.setMockInitialValues({'app_language': 'en'});
     await AppLocaleController.instance.load();
     await tester.pumpWidget(AppLocaleScope(
@@ -632,23 +737,19 @@ void main() {
       child:
           MaterialApp(theme: AppTheme.light(), home: const SetupWizardPage()),
     ));
-    await _acceptAndStartSetup(tester);
+    await _goToConnection(tester);
     await tester.enterText(
         find.byKey(const ValueKey('controller_address_field')),
         'router.local:9090');
     final port = find.byKey(const ValueKey('ssh_port_field'));
     await tester.ensureVisible(port);
     await tester.enterText(port, '65536');
-    await tester.tap(find.text('Continue'));
+    await tester.tap(find.text('Finish setup'));
     await tester.pumpAndSettle();
     expect(find.text('SSH port must be an integer between 1 and 65535'),
         findsOneWidget);
-    expect((await SharedPreferences.getInstance()).containsKey('clash_host'),
-        isFalse);
-    await tester.enterText(port, '2222');
-    await tester.tap(find.text('Continue'));
-    await tester.pumpAndSettle();
-    expect(find.text('Preferences'), findsOneWidget);
+    expect(await ConnectionSettingsStore.instance.loadDevices(), isEmpty);
+    expect(find.text('Connection settings'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -683,11 +784,6 @@ void main() {
     );
 
     await _acceptAndStartSetup(tester);
-    await tester.enterText(
-        find.byKey(const ValueKey('controller_address_field')),
-        '192.168.1.1:9090');
-    await tester.tap(find.text('Continue'));
-    await tester.pumpAndSettle();
 
     expect(find.text('Preferences'), findsOneWidget);
     expect(
@@ -706,17 +802,68 @@ void main() {
       find.byKey(const ValueKey('theme_mode_system_switch')),
       findsOneWidget,
     );
-    final zashboardOption = tester.widget<AnimatedContainer>(
-      find
-          .ancestor(
-            of: find.text('Zashboard panel'),
-            matching: find.byType(AnimatedContainer),
-          )
-          .first,
-    );
-    final decoration = zashboardOption.decoration! as BoxDecoration;
-    expect(decoration.border!.top.color, AppTheme.lightPrimary);
+    expect(find.text('Connections page display'), findsNothing);
+    expect(find.text('Import app configuration'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('setup theme previews are flat, 16:9 and share the card width',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'app_language': 'en'});
+    await AppLocaleController.instance.load();
+    tester.view.physicalSize = const Size(320, 690);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(AppLocaleScope(
+      controller: AppLocaleController.instance,
+      child:
+          MaterialApp(theme: AppTheme.light(), home: const SetupWizardPage()),
+    ));
+    await _acceptAndStartSetup(tester);
+
+    final light = find.byKey(const ValueKey('theme_mode_light'));
+    final dark = find.byKey(const ValueKey('theme_mode_dark'));
+    final selector = find.byType(ThemeModeSelector);
+    Semantics semanticsFor(Finder option) => tester.widget<Semantics>(
+          find.descendant(of: option, matching: find.byType(Semantics)).first,
+        );
+
+    for (final width in [320.0, 570.0]) {
+      tester.view.physicalSize = Size(width, 690);
+      await tester.pumpAndSettle();
+      final lightBounds = tester.getRect(light);
+      final darkBounds = tester.getRect(dark);
+      final selectorBounds = tester.getRect(selector);
+      expect(lightBounds.width, closeTo(darkBounds.width, .001));
+      expect(lightBounds.left, closeTo(selectorBounds.left, .001));
+      expect(darkBounds.right, closeTo(selectorBounds.right, .001));
+      expect(lightBounds.top, darkBounds.top);
+
+      for (final option in [light, dark]) {
+        final preview = find.descendant(
+          of: option,
+          matching: find.byType(SetupThemePreview),
+        );
+        final size = tester.getSize(preview);
+        expect(size.width / size.height, closeTo(16 / 9, .001));
+        expect(
+          find.descendant(of: option, matching: find.byType(ImageFiltered)),
+          findsNothing,
+        );
+        expect(semanticsFor(option).properties.enabled, isFalse);
+      }
+    }
+    await tester.tap(find.byKey(const ValueKey('theme_mode_system_switch')));
+    await tester.pumpAndSettle();
+    expect(semanticsFor(light).properties.selected, isTrue);
+    await tester.tap(dark);
+    await tester.pumpAndSettle();
+    expect(semanticsFor(dark).properties.selected, isTrue);
+    expect(
+      tester.widget<ThemeModeSelector>(selector).mode,
+      ThemeMode.dark,
+    );
   });
 
   testWidgets('short screens keep setup typography at its intended size',
@@ -763,21 +910,6 @@ void main() {
     );
 
     await _acceptAndStartSetup(tester);
-    expect(find.byKey(const ValueKey('setup_config_scroll')), findsOneWidget);
-    expect(
-      find.ancestor(
-        of: find.text('Connection settings'),
-        matching: find.byType(FittedBox),
-      ),
-      findsNothing,
-    );
-
-    await tester.enterText(
-      find.byKey(const ValueKey('controller_address_field')),
-      '192.168.1.1:9090',
-    );
-    await tester.tap(find.text('Continue'));
-    await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey('setup_preferences_scroll')),
       findsOneWidget,
@@ -785,6 +917,16 @@ void main() {
     expect(
       find.ancestor(
         of: find.text('Preferences'),
+        matching: find.byType(FittedBox),
+      ),
+      findsNothing,
+    );
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('setup_config_scroll')), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.text('Connection settings'),
         matching: find.byType(FittedBox),
       ),
       findsNothing,
@@ -811,4 +953,33 @@ class _Detection extends RouterDetectionService {
     lastPort = sshPort;
     return result();
   }
+}
+
+class _BackupFilePicker extends FilePicker {
+  _BackupFilePicker(this.bytes);
+
+  final Uint8List bytes;
+
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = true,
+    int compressionQuality = 30,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async =>
+      FilePickerResult([
+        PlatformFile(
+          name: 'Proxly-Configuration.json',
+          size: bytes.length,
+          readStream: Stream.value(bytes),
+        ),
+      ]);
 }

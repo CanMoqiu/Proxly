@@ -1,8 +1,186 @@
+import 'dart:async';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:proxly/theme/app_theme.dart';
+import 'package:proxly/widgets/app_buttons.dart';
+import 'package:proxly/l10n/app_locale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxly/widgets/app_popup.dart';
 
 void main() {
+  for (final dark in [false, true]) {
+    testWidgets('dialog actions follow the control colors, dark=$dark',
+        (tester) async {
+      final theme = dark ? AppTheme.dark() : AppTheme.light();
+      for (final variant in [
+        AppButtonVariant.primary,
+        AppButtonVariant.caution,
+        AppButtonVariant.danger
+      ]) {
+        await tester.pumpWidget(MaterialApp(
+            theme: theme,
+            home: Scaffold(
+                body: AppDialog(
+              title: const Text('Title'),
+              content: const Text('Content'),
+              actions: [
+                AppActionButton(
+                    variant: variant, onPressed: () {}, child: const Text('OK'))
+              ],
+            ))));
+        await tester.pumpAndSettle();
+        Color? foreground(String label) => (tester
+            .renderObject<RenderParagraph>(find.text(label))
+            .text
+            .style
+            ?.color);
+        expect(foreground('Title'), theme.colorScheme.onSurface);
+        final button = tester.widget<FilledButton>(
+            find.byWidgetPredicate((w) => w is FilledButton));
+        final fill = button.style?.backgroundColor?.resolve({});
+        if (variant == AppButtonVariant.caution) {
+          expect(
+              fill, dark ? const Color(0xfff6b94b) : const Color(0xffd97706));
+          expect(foreground('OK'), dark ? Colors.black : Colors.white);
+        } else if (variant == AppButtonVariant.danger) {
+          expect(fill, theme.colorScheme.error);
+          expect(foreground('OK'), theme.colorScheme.onError);
+        } else {
+          expect(fill, isNull);
+        }
+      }
+    });
+  }
+
+  testWidgets('confirm before starting a single download and report progress',
+      (tester) async {
+    late BuildContext owner;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) {
+      owner = context;
+      return const Scaffold();
+    })));
+    final done = Completer<int>();
+    var calls = 0;
+    Future<int?> present() => AppPopup.confirmDownload<int>(
+          context: owner,
+          title: 'Demo',
+          packageName: 'OpenClash',
+          bytes: 12440,
+          download: (progress) {
+            calls++;
+            progress(.5);
+            return done.future;
+          },
+        );
+    final cancelled = present();
+    await tester.pumpAndSettle();
+    expect(find.text('OpenClash · 12.15 KiB'), findsOneWidget);
+    await tester.tap(find.text(tr('取消')));
+    await tester.pumpAndSettle();
+    expect(await cancelled, isNull);
+    expect(calls, 0);
+    final result = present();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tr('下载')));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<LinearProgressIndicator>(
+                find.byType(LinearProgressIndicator))
+            .value,
+        .5);
+    expect(find.text('50%'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(AppDialog), findsOneWidget);
+    done.complete(5);
+    await tester.pumpAndSettle();
+    expect(await result, 5);
+    expect(calls, 1);
+  });
+
+  testWidgets('enabled settings sorting uses digits, letters and full pinyin',
+      (tester) async {
+    late BuildContext owner;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) {
+      owner = context;
+      return const Scaffold();
+    })));
+    final result = AppPopup.sheet<int>(
+      context: owner,
+      builder: (_) => const AppOptionsSheet<int>(
+        title: 'Options',
+        sortByLabel: true,
+        selectedValue: 5,
+        options: [
+          AppSheetOption(value: 1, label: '廣州B'),
+          AppSheetOption(value: 2, label: 'A12'),
+          AppSheetOption(value: 3, label: '２'),
+          AppSheetOption(value: 4, label: '🇨🇳 广州'),
+          AppSheetOption(value: 5, label: 'a1'),
+          AppSheetOption(value: 6, label: '10'),
+          AppSheetOption(value: 7, label: '廣州'),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    final divider = tester.getRect(find.byType(Divider));
+    final title = tester.getRect(find.text('Options'));
+    final handle = tester.getRect(
+      find.byKey(const ValueKey('app_sheet_drag_handle')),
+    );
+    expect(title.left, closeTo(divider.left + 20, 0.01));
+    expect(title.right, lessThan(handle.left));
+    expect(handle.center.dx, closeTo(divider.center.dx, 0.01));
+    expect(title.center.dy, closeTo(handle.center.dy, 0.01));
+    final rows = tester.widgetList<ListTile>(find.byType(ListTile)).toList();
+    expect(rows.map((row) => (row.title! as Text).data),
+        ['10', '２', 'a1', 'A12', '🇨🇳 广州', '廣州', '廣州B']);
+    expect(rows.singleWhere((row) => row.selected).title,
+        isA<Text>().having((text) => text.data, 'label', 'a1'));
+    await tester.tap(find.text('廣州'));
+    await tester.pumpAndSettle();
+    expect(await result, 7);
+  });
+
+  testWidgets('node choices keep the controller order by default',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: AppOptionsSheet<String>(
+          title: '节点组',
+          selectedValue: 'A1',
+          options: [
+            AppSheetOption(value: 'Z10', label: 'Z10'),
+            AppSheetOption(value: 'A1', label: 'A1'),
+            AppSheetOption(value: '广州', label: '广州'),
+            AppSheetOption(value: '北京', label: '北京'),
+          ],
+        ),
+      ),
+    ));
+    final rows = tester.widgetList<ListTile>(find.byType(ListTile));
+    expect(rows.map((row) => (row.title! as Text).data),
+        ['Z10', 'A1', '广州', '北京']);
+    expect((rows.singleWhere((row) => row.selected).title! as Text).data, 'A1');
+    final dividers = find.byType(Divider);
+    expect(dividers, findsOneWidget);
+    final header = tester.widget<Divider>(dividers.first);
+    expect(header.thickness, 1);
+    expect(header.indent ?? 0, 0);
+    expect(tester.getTopLeft(find.text('节点组')).dx,
+        closeTo(tester.getTopLeft(dividers.first).dx + 20, 0.01));
+    expect(tester.getBottomLeft(find.text('节点组')).dy,
+        lessThan(tester.getTopLeft(dividers.first).dy));
+    final tiles = find.byType(ListTile);
+    expect(tester.getBottomLeft(dividers.first).dy,
+        lessThanOrEqualTo(tester.getTopLeft(tiles.first).dy));
+    for (var index = 1; index < 4; index++) {
+      expect(tester.getBottomLeft(tiles.at(index - 1)).dy,
+          closeTo(tester.getTopLeft(tiles.at(index)).dy, 0.01));
+    }
+  });
+
   testWidgets('short download content keeps a usable dialog width',
       (tester) async {
     tester.view.physicalSize = const Size(390, 800);
@@ -107,7 +285,9 @@ void main() {
           await tester.binding.handlePopRoute();
         case 'drag':
           await tester.fling(
-              find.text('Choose an action'), const Offset(0, 500), 1500);
+              find.byKey(const ValueKey('app_sheet_drag_handle')),
+              const Offset(0, 500),
+              1500);
       }
       await tester.pumpAndSettle();
       expect(finished, isTrue);

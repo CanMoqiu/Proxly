@@ -1,3 +1,4 @@
+import 'app_buttons.dart';
 import 'app_popup.dart';
 import 'package:flutter/material.dart';
 import '../l10n/app_locale.dart';
@@ -12,11 +13,13 @@ class YamlRestartAfterSaveDialog extends StatelessWidget {
       title: Text(tr('确认重启代理服务')),
       content: Text(tr('配置已保存，是否立即重启代理服务使修改生效？')),
       actions: [
-        TextButton(
+        AppActionButton(
+          variant: AppButtonVariant.text,
           onPressed: () => AppPopup.close(context, false),
           child: Text(tr('稍后')),
         ),
-        FilledButton(
+        AppActionButton(
+          variant: AppButtonVariant.caution,
           onPressed: () => AppPopup.close(context, true),
           child: Text(tr('立即重启')),
         ),
@@ -125,9 +128,12 @@ class _YamlFileNameDialogState extends State<YamlFileNameDialog> {
                   ),
                 ])),
         actions: [
-          TextButton(
-              onPressed: () => AppPopup.close(context), child: Text(tr('取消'))),
-          FilledButton(onPressed: _submit, child: Text(tr(widget.confirmText))),
+          AppActionButton(
+              variant: AppButtonVariant.text,
+              onPressed: () => AppPopup.close(context),
+              child: Text(tr('取消'))),
+          AppActionButton(
+              onPressed: _submit, child: Text(tr(widget.confirmText))),
         ],
       );
 }

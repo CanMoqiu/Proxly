@@ -1,3 +1,4 @@
+import '../widgets/app_buttons.dart';
 import '../widgets/app_popup.dart';
 import '../l10n/app_locale.dart';
 import '../widgets/app_feedback.dart';
@@ -950,10 +951,11 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
                   title: Text(tr('从内核导入')),
                   content: Text(tr('将合并内核中保存的 Zashboard 配置，覆盖同名面板设置。')),
                   actions: [
-                    TextButton(
+                    AppActionButton(
+                        variant: AppButtonVariant.text,
                         onPressed: () => AppPopup.close(context, false),
                         child: Text(tr('取消'))),
-                    FilledButton(
+                    AppActionButton(
                         onPressed: () => AppPopup.close(context, true),
                         child: Text(tr('导入配置'))),
                   ],
@@ -1083,11 +1085,12 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
           ),
         ),
         actions: [
-          TextButton(
+          AppActionButton(
+            variant: AppButtonVariant.text,
             onPressed: () => AppPopup.close(dialogContext, false),
             child: Text(tr('取消')),
           ),
-          FilledButton(
+          AppActionButton(
             onPressed: () => AppPopup.close(dialogContext, true),
             child: Text(tr('继续更新')),
           ),
@@ -1179,7 +1182,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
         scrolledUnderElevation: 0,
         automaticallyImplyLeading: false,
         leading: widget.asTab
-            ? IconButton(
+            ? AppIconButton(
                 tooltip: tr(_showingRules ? '代理' : '规则'),
                 onPressed: _webViewReady ? _toggleView : null,
                 icon: SvgPicture.asset(
@@ -1191,7 +1194,8 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
                   colorFilter: ColorFilter.mode(textColor, BlendMode.srcIn),
                 ),
               )
-            : IconButton(
+            : AppIconButton(
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
                 icon: Icon(Icons.arrow_back_rounded, color: textColor),
                 onPressed: () async {
                   await _saveLocalStorage();
@@ -1209,23 +1213,12 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
         ),
         centerTitle: true,
         actions: [
-          IconButton(
-            icon: _importingSettings
-                ? SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: textColor),
-                  )
-                : Icon(
-                    Icons.file_download_outlined,
-                    color: textColor,
-                    size: 22,
-                  ),
+          AppIconButton(
+            loading: _importingSettings,
+            icon:
+                Icon(Icons.file_download_outlined, color: textColor, size: 22),
             tooltip: tr('导入配置'),
-            onPressed: _webViewReady && !_importingSettings
-                ? _chooseSettingsImport
-                : null,
+            onPressed: _webViewReady ? _chooseSettingsImport : null,
           ),
         ],
         bottom: PreferredSize(

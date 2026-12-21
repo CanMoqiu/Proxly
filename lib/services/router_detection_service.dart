@@ -70,7 +70,16 @@ class RouterDetectionService {
           (data['version'] as String).isEmpty) {
         throw const FormatException('Not a Clash version response');
       }
-      final core = data['meta'] == true ? ProxyCore.mihomo : ProxyCore.clash;
+      final version = data['version'] as String;
+      final core =
+          ProxyCore.fromClashVersion(version, meta: data['meta'] == true);
+      if (core == ProxyCore.singBox) {
+        return RouterDetectionResult(
+          tool: RouterTool.singBox,
+          core: core,
+          version: version.substring(0, version.length.clamp(0, 120)),
+        );
+      }
       String? router;
       if (sshPassword.isNotEmpty) {
         try {

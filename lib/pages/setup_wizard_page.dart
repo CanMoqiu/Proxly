@@ -1,14 +1,20 @@
+import '../widgets/app_buttons.dart';
+import '../widgets/app_popup.dart';
+import '../features/demo/demo_loader.dart';
 import '../l10n/app_locale.dart';
+import '../core/proxy_backends/passwall_adapter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../features/app_configuration/app_configuration.dart';
+import '../features/app_configuration/app_configuration_actions.dart';
 import '../features/onboarding/setup_legal.dart';
+import '../features/onboarding/setup_theme_preview.dart';
 import '../main.dart';
 import '../services/connection_settings_store.dart';
 import '../services/clash_host_validator.dart';
 import '../services/clash_service.dart';
 import '../services/connection_feedback.dart';
-import '../services/optional_settings_visibility.dart';
 import '../services/router_detection_service.dart';
 import '../services/router_tool.dart';
 import '../theme/app_theme.dart';
@@ -16,6 +22,16 @@ import '../widgets/adaptive_ui.dart';
 import '../widgets/app_feedback.dart';
 import '../widgets/controller_form_fields.dart';
 import 'main_shell.dart';
+
+Future<DeviceProfile?> confirmDemoDownload(BuildContext context) =>
+    AppPopup.confirmDownload<DeviceProfile>(
+      context: context,
+      title: tr('演示数据'),
+      packageName: 'OpenClash',
+      bytes: DemoLoader.packageBytes,
+      download: (progress) => ConnectionSettingsStore.instance
+          .installDemo(tr('演示数据'), progress: progress),
+    );
 
 /// Guides initial Clash connection setup.
 /// Shown by AppStartup when no controller address is configured.
@@ -30,6 +46,7 @@ class SetupWizardPage extends StatefulWidget {
 class _SetupWizardPageState extends State<SetupWizardPage>
     with TransientFeedbackStateMixin<SetupWizardPage> {
   static const int _setupPageCount = 3;
+  static const int _connectionStep = 2;
 
   final PageController _pageController = PageController();
   late final _initialDeviceId =
@@ -64,18 +81,16 @@ class _SetupWizardPageState extends State<SetupWizardPage>
             _sshPortController.text,
         _sshPasswordController.text
       ].join("\u0000");
-  bool _saving = false;
+  AppConfiguration? _importedConfiguration;
+  bool _importingConfiguration = false;
   String? _testResult;
   bool _testSuccess = false;
   bool _hostRequiredError = false;
-  bool _showOptionalSettings = false;
-  String _connectionsTabMode = 'webview';
-  ThemeMode _themeMode = ThemeMode.system;
+  ThemeMode _themeMode = ProxlyApp.activeThemeMode;
 
   @override
   void initState() {
     super.initState();
-    _loadOptionalSettings();
     _hostController.addListener(_clearHostErrorOnInput);
     _controllerPort.addListener(_clearTestResultOnInput);
     _tokenController.addListener(_clearTestResultOnInput);
@@ -102,14 +117,30 @@ class _SetupWizardPageState extends State<SetupWizardPage>
     super.dispose();
   }
 
-  Future<void> _loadOptionalSettings() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted || !OptionalSettingsVisibility.read(prefs)) return;
-    setState(() {
-      _showOptionalSettings = true;
-      _connectionsTabMode =
-          prefs.getString('connections_tab_mode') ?? 'webview';
-    });
+  Future<void> _stageConfiguration(AppConfiguration configuration) async {
+    if (configuration.firstDevice case final device?) {
+      final endpoint = ClashHostValidator.parseEndpoint(device.host)!;
+      _deviceNameController.text = device.name;
+      _hostController.text = endpoint.hostname;
+      _controllerPort.text = '${endpoint.port}';
+      _sshPortController.text = '${device.sshPort}';
+      _tokenController.clear();
+      _sshPasswordController.clear();
+      _routerTool = device.routerTool;
+      _manualRouterTool = true;
+    } else if (_importedConfiguration?.firstDevice != null) {
+      _deviceNameController.clear();
+      _hostController.clear();
+      _controllerPort.clear();
+      _sshPortController.clear();
+      _tokenController.clear();
+      _sshPasswordController.clear();
+      _manualRouterTool = false;
+      _routerToolInput = null;
+    }
+    final theme = configuration.themeMode;
+    if (theme != null) _setThemeMode(AppTheme.modeFromPreference(theme));
+    setState(() => _importedConfiguration = configuration);
   }
 
   void _goToStep(int step) {
@@ -142,6 +173,7 @@ class _SetupWizardPageState extends State<SetupWizardPage>
       _manualRouterTool || _routerToolInput == _detectionInput
           ? _routerTool
           : null;
+  bool get _passWall => _visibleBackend == RouterTool.passWall;
 
   Future<void> _chooseRouterTool() async {
     final selected =
@@ -191,8 +223,8 @@ class _SetupWizardPageState extends State<SetupWizardPage>
     );
   }
 
-  Future<void> _handleConfigNext() async {
-    if (_testing || _recognizing) return;
+  Future<void> _completeSetup() async {
+    if (_testing || _recognizing || _currentStep != _connectionStep) return;
     if (_hostController.text.trim().isEmpty) {
       setState(() => _hostRequiredError = true);
       _hostFocusNode.requestFocus();
@@ -203,8 +235,12 @@ class _SetupWizardPageState extends State<SetupWizardPage>
       _setTestResult('SSH 端口必须为 1–65535 之间的整数', success: false);
       return;
     }
-    final endpoint = ClashHostValidator.fromFields(
-        _hostController.text, _controllerPort.text);
+    final endpoint = ClashHostValidator.connectionEndpoint(
+        _hostController.text, _controllerPort.text,
+        sshOnly: _passWall,
+        savedPort: ClashHostValidator.parseEndpoint(
+                _importedConfiguration?.firstDevice?.host ?? '')
+            ?.portText);
     if (endpoint.error case final error?) {
       _setTestResult(error, success: false);
       return;
@@ -212,30 +248,37 @@ class _SetupWizardPageState extends State<SetupWizardPage>
     FocusScope.of(context).unfocus();
     final input = _detectionInput;
     setState(() => _recognizing = true);
-    RouterDetectionResult? result;
     try {
-      result = await (widget.detectionService ?? RouterDetectionService())
-          .detect(
-              host: endpoint.address,
-              token: _tokenController.text.trim(),
-              sshPassword: _sshPasswordController.text,
-              sshDeviceId: _initialDeviceId,
-              sshPort: sshPort);
-    } catch (_) {
-      // Unidentified or unreachable controllers use the generic adapter.
+      RouterDetectionResult? result;
+      try {
+        if (!_passWall) {
+          result = await (widget.detectionService ?? RouterDetectionService())
+              .detect(
+                  host: endpoint.address,
+                  token: _tokenController.text.trim(),
+                  sshPassword: _sshPasswordController.text,
+                  sshDeviceId: _initialDeviceId,
+                  sshPort: sshPort);
+        }
+      } catch (_) {
+        // Unidentified or unreachable controllers use the generic adapter.
+      }
+      if (!mounted ||
+          input != _detectionInput ||
+          _currentStep != _connectionStep) {
+        return;
+      }
+      setState(() {
+        if (!_manualRouterTool) {
+          _routerTool = result?.tool ?? RouterTool.generic;
+        }
+        _core = result?.core ?? ProxyCore.unknown;
+        _routerToolInput = input;
+      });
+      await _finish(endpoint.address, sshPort);
     } finally {
       if (mounted) setState(() => _recognizing = false);
     }
-    if (!mounted || input != _detectionInput || _currentStep != 1) return;
-    setState(() {
-      if (!_manualRouterTool) {
-        _routerTool = result?.tool ?? RouterTool.generic;
-        _manualRouterTool = false;
-      }
-      _core = result?.core ?? ProxyCore.unknown;
-      _routerToolInput = input;
-    });
-    _nextStep();
   }
 
   Future<void> _testConnection() async {
@@ -245,8 +288,12 @@ class _SetupWizardPageState extends State<SetupWizardPage>
       _setTestResult('SSH 端口必须为 1–65535 之间的整数', success: false);
       return;
     }
-    final endpoint = ClashHostValidator.fromFields(
-        _hostController.text, _controllerPort.text);
+    final endpoint = ClashHostValidator.connectionEndpoint(
+        _hostController.text, _controllerPort.text,
+        sshOnly: _passWall,
+        savedPort: ClashHostValidator.parseEndpoint(
+                _importedConfiguration?.firstDevice?.host ?? '')
+            ?.portText);
     if (endpoint.error case final error?) {
       _setTestResult(error, success: false);
       return;
@@ -257,67 +304,108 @@ class _SetupWizardPageState extends State<SetupWizardPage>
       _testResult = null;
     });
     final input = _detectionInput;
+    final passWall = _passWall;
     try {
-      await (widget.detectionService ?? RouterDetectionService()).detect(
+      if (passWall) {
+        await const PassWallAdapter().inspect(ConnectionSettings(
+          deviceId: _initialDeviceId,
           host: endpoint.address,
-          token: _tokenController.text.trim(),
-          sshPassword: '',
-          sshPort: sshPort);
-      if (!mounted || input != _detectionInput) return;
+          token: '',
+          sshPassword: _sshPasswordController.text,
+          sshPort: sshPort,
+        ));
+      } else {
+        await (widget.detectionService ?? RouterDetectionService()).detect(
+            host: endpoint.address,
+            token: _tokenController.text.trim(),
+            sshPassword: '',
+            sshPort: sshPort);
+      }
+      if (!mounted || input != _detectionInput || passWall != _passWall) return;
       _setTestResult('连接正常', success: true);
     } catch (error) {
-      if (!mounted || input != _detectionInput) return;
+      if (!mounted || input != _detectionInput || passWall != _passWall) return;
       _setTestResult(
-          error is StateError && error.message == 'unauthorized'
-              ? '密钥验证失败，请检查后重试'
-              : ConnectionFeedback.unavailable,
+          passWall
+              ? PassWallAdapter.failureMessage(error)
+              : error is StateError && error.message == 'unauthorized'
+                  ? '密钥验证失败，请检查后重试'
+                  : ConnectionFeedback.unavailable,
           success: false);
     } finally {
       if (mounted) setState(() => _testing = false);
     }
   }
 
-  Future<void> _finish() async {
-    final endpoint = ClashHostValidator.fromFields(
-        _hostController.text, _controllerPort.text);
-    if (endpoint.error case final error?) {
-      final missingAddress = _hostController.text.trim().isEmpty;
-      setState(() => _hostRequiredError = missingAddress);
-      _setTestResult(error, success: false);
-      _goToStep(1);
-      if (missingAddress) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _hostFocusNode.requestFocus();
+  Future<void> _installDemo() async {
+    if (_recognizing || _testing) return;
+    setState(() {
+      _recognizing = true;
+    });
+    try {
+      if (await confirmDemoDownload(context) == null || !mounted) return;
+      await (await SharedPreferences.getInstance())
+          .setString('theme_mode', _themeModeString(_themeMode));
+      await ClashService.instance.loadConfig();
+      if (mounted) {
+        Navigator.of(context).pushReplacement(
+            MaterialPageRoute(builder: (_) => const MainShell()));
+      }
+    } catch (_) {
+      if (mounted) {
+        AppFeedback.showSnackBar(context, tr('安装演示包失败，请重试。'),
+            tone: AppFeedbackTone.error);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _recognizing = false;
         });
       }
-      return;
     }
-    final sshPort = ConnectionSettings.parseSshPort(_sshPortController.text);
-    if (sshPort == null) {
-      _setTestResult('SSH 端口必须为 1–65535 之间的整数', success: false);
-      _goToStep(1);
-      return;
-    }
-    final deviceName = _deviceNameController.text;
-    setState(() => _saving = true);
+  }
+
+  Future<void> _finish(String host, int sshPort) async {
+    final deviceName = _deviceNameController.text.trim();
+    final device = ConnectionSettings(
+      deviceId: _initialDeviceId,
+      host: host,
+      token: _tokenController.text.trim(),
+      sshPassword: _sshPasswordController.text,
+      sshPort: sshPort,
+      routerTool: _routerTool,
+      core: _core,
+    );
+    final themeMode = _themeModeString(_themeMode);
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (_showOptionalSettings) {
-        await prefs.setString('connections_tab_mode', _connectionsTabMode);
+      if (_importedConfiguration case final configuration?) {
+        await configuration.restoreDuringSetup(
+          name: deviceName.isEmpty ? host : deviceName,
+          device: device,
+          themeMode: themeMode,
+        );
+        await AppLocaleController.instance.load();
+        if (mounted) {
+          ProxlyApp.setBallVisibilityOf(
+            context,
+            prefs.getBool('show_floating_ball') ?? false,
+          );
+        }
+      } else {
+        await prefs.setString('theme_mode', themeMode);
+        await ConnectionSettingsStore.instance.saveController(
+          host: device.host,
+          deviceName: deviceName,
+          initialDeviceId: device.deviceId,
+          token: device.token,
+          sshPassword: device.sshPassword,
+          sshPort: device.sshPort,
+          routerTool: device.routerTool,
+          routerToolConfirmed: true,
+          core: device.core,
+        );
       }
-      await prefs.setString('theme_mode', _themeModeString(_themeMode));
-      await ConnectionSettingsStore.instance.saveController(
-        host: endpoint.address,
-        deviceName: deviceName,
-        initialDeviceId: _initialDeviceId,
-        token: _tokenController.text.trim(),
-        sshPassword: _sshPasswordController.text,
-        sshPort: sshPort,
-        routerTool: _routerTool,
-        routerSelectionPending: false,
-        routerToolConfirmed: true,
-        core: _core,
-      );
       await ClashService.instance.loadConfig();
       if (!mounted) return;
       // Replace the route stack only after settings are persisted.
@@ -331,7 +419,6 @@ class _SetupWizardPageState extends State<SetupWizardPage>
           tr('保存设置失败：$e'),
           tone: AppFeedbackTone.error,
         );
-        setState(() => _saving = false);
       }
     }
   }
@@ -371,6 +458,16 @@ class _SetupWizardPageState extends State<SetupWizardPage>
               acceptedLegal: _acceptedLegal,
               onLegalChanged: (value) => setState(() => _acceptedLegal = value),
             ),
+            _PreferencesPage(
+              busy: _importingConfiguration,
+              themeMode: _themeMode,
+              onThemeModeChanged: _setThemeMode,
+              onBack: _previousStep,
+              onNext: _nextStep,
+              onImport: _stageConfiguration,
+              onImportBusyChanged: (busy) =>
+                  setState(() => _importingConfiguration = busy),
+            ),
             _ConfigPage(
               hostController: _hostController,
               controllerPort: _controllerPort,
@@ -387,19 +484,9 @@ class _SetupWizardPageState extends State<SetupWizardPage>
               testResult: _testResult,
               testSuccess: _testSuccess,
               onTest: _testConnection,
+              onDemo: _installDemo,
               onBack: _recognizing ? null : _previousStep,
-              onNext: _testing || _recognizing ? null : _handleConfigNext,
-            ),
-            _PreferencesPage(
-              saving: _saving,
-              themeMode: _themeMode,
-              onThemeModeChanged: _setThemeMode,
-              onBack: _previousStep,
-              onFinish: _finish,
-              showOptionalSettings: _showOptionalSettings,
-              connectionsTabMode: _connectionsTabMode,
-              onSetConnectionsMode: (m) =>
-                  setState(() => _connectionsTabMode = m),
+              onNext: _testing || _recognizing ? null : _completeSetup,
             ),
           ],
         )),
@@ -580,7 +667,7 @@ class _WelcomePage extends StatelessWidget {
                   onChanged: onLegalChanged,
                 ),
                 const SizedBox(height: 4),
-                FilledButton(
+                AppActionButton(
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(0, 48),
                     padding: const EdgeInsets.symmetric(
@@ -646,7 +733,7 @@ class _ConfigPage extends StatelessWidget {
   final bool recognizing;
   final String? testResult;
   final bool testSuccess;
-  final VoidCallback onTest;
+  final VoidCallback onTest, onDemo;
   final VoidCallback? onBack;
   final VoidCallback? onNext;
 
@@ -666,6 +753,7 @@ class _ConfigPage extends StatelessWidget {
     required this.testResult,
     required this.testSuccess,
     required this.onTest,
+    required this.onDemo,
     required this.onBack,
     required this.onNext,
   });
@@ -677,7 +765,6 @@ class _ConfigPage extends StatelessWidget {
     final cardBg = palette.surface;
     final cardBorder = palette.border;
     final textColor = palette.textPrimary;
-    final primary = Theme.of(context).colorScheme.primary;
 
     return GestureDetector(
       onTap: () => FocusScope.of(context).unfocus(),
@@ -709,14 +796,23 @@ class _ConfigPage extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            tr('连接设置'),
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w700,
-                              color: textColor,
-                            ),
-                          ),
+                          Row(children: [
+                            Expanded(
+                                child: Text(
+                              tr('连接设置'),
+                              style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w700,
+                                color: textColor,
+                              ),
+                            )),
+                            const SizedBox(width: 8),
+                            AppActionButton(
+                                variant: AppButtonVariant.secondary,
+                                onPressed:
+                                    testing || recognizing ? null : onDemo,
+                                child: Text(tr('演示数据')))
+                          ]),
                           const SizedBox(height: 18),
                           Container(
                             key: const ValueKey('setup_connection_card'),
@@ -745,21 +841,15 @@ class _ConfigPage extends StatelessWidget {
                                   fillSshPortDefaultOnBlur: true,
                                 ),
                                 const SizedBox(height: 16),
-                                OutlinedButton(
-                                  onPressed:
-                                      testing || recognizing ? null : onTest,
-                                  child: testing
-                                      ? SizedBox.square(
-                                          dimension: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: primary,
-                                          ),
-                                        )
-                                      : Text(
-                                          tr('测试连接'),
-                                          textAlign: TextAlign.center,
-                                        ),
+                                AppActionButton(
+                                  variant: AppButtonVariant.secondary,
+                                  loading: testing,
+                                  loadingLabel: tr('测试连接'),
+                                  onPressed: recognizing ? null : onTest,
+                                  child: Text(
+                                    tr('测试连接'),
+                                    textAlign: TextAlign.center,
+                                  ),
                                 ),
                                 if (testResult case final result?)
                                   ControllerTestFeedback(
@@ -777,7 +867,11 @@ class _ConfigPage extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               _WizardNavButtons(
-                  onBack: onBack, onNext: onNext, busy: recognizing),
+                onBack: onBack,
+                onNext: onNext,
+                busy: recognizing,
+                nextLabel: '完成设置',
+              ),
             ],
           ),
         ),
@@ -803,63 +897,40 @@ class _WizardNavButtons extends StatelessWidget {
   Widget build(BuildContext context) {
     AppLocaleScope.watch(context);
     final palette = AppPalette.of(context);
-    final borderColor = palette.border;
-    final textColor = palette.textPrimary;
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+    );
+    const textStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
 
     return Row(
       children: [
         Expanded(
-          child: GestureDetector(
-            onTap: onBack,
-            child: Container(
-              height: 52,
-              decoration: BoxDecoration(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: borderColor, width: 0.8),
+          child: SizedBox(
+            height: 52,
+            child: AppActionButton(
+              variant: AppButtonVariant.secondary,
+              onPressed: onBack,
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: palette.border, width: 0.8),
+                shape: shape,
+                foregroundColor: palette.textPrimary,
+                disabledForegroundColor: palette.textDisabled,
+                textStyle: textStyle,
               ),
-              child: Center(
-                child: AdaptiveSingleLineText(
-                  tr('返回'),
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: onBack == null ? borderColor : textColor,
-                  ),
-                ),
-              ),
+              child: AdaptiveSingleLineText(tr('返回')),
             ),
           ),
         ),
         const SizedBox(width: 12),
         Expanded(
-          child: GestureDetector(
-            onTap: onNext,
-            child: Container(
-              height: 52,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primary,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Center(
-                child: busy
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : AdaptiveSingleLineText(
-                        tr(nextLabel),
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-              ),
+          child: SizedBox(
+            height: 52,
+            child: AppActionButton(
+              onPressed: onNext,
+              loading: busy,
+              loadingLabel: tr(nextLabel),
+              style: FilledButton.styleFrom(shape: shape, textStyle: textStyle),
+              child: AdaptiveSingleLineText(tr(nextLabel)),
             ),
           ),
         ),
@@ -869,24 +940,22 @@ class _WizardNavButtons extends StatelessWidget {
 }
 
 class _PreferencesPage extends StatelessWidget {
-  final bool saving;
+  final bool busy;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
-  final bool showOptionalSettings;
-  final String connectionsTabMode;
-  final ValueChanged<String> onSetConnectionsMode;
   final VoidCallback onBack;
-  final VoidCallback onFinish;
+  final VoidCallback onNext;
+  final Future<void> Function(AppConfiguration) onImport;
+  final ValueChanged<bool> onImportBusyChanged;
 
   const _PreferencesPage({
-    required this.saving,
+    required this.busy,
     required this.themeMode,
     required this.onThemeModeChanged,
-    required this.showOptionalSettings,
-    required this.connectionsTabMode,
-    required this.onSetConnectionsMode,
     required this.onBack,
-    required this.onFinish,
+    required this.onNext,
+    required this.onImport,
+    required this.onImportBusyChanged,
   });
 
   @override
@@ -929,33 +998,22 @@ class _PreferencesPage extends StatelessWidget {
                           darkLabel: tr('深色'),
                           followSystemLabel: tr('跟随系统'),
                           onChanged: onThemeModeChanged,
+                          previewBuilder: SetupThemePreview.new,
                         ),
                       ),
-                      if (showOptionalSettings) ...[
-                        const SizedBox(height: 14),
-                        _PreferenceSection(
-                          title: tr('连接页显示'),
-                          description: tr('原生列表更快，面板采用移动布局。'),
-                          child: AdaptiveOptionGroup(
-                            labels: [tr('原生列表'), tr('Zashboard 面板')],
-                            spacing: 10,
-                            children: [
-                              _ModeButton(
-                                label: tr('原生列表'),
-                                icon: Icons.list_alt_rounded,
-                                selected: connectionsTabMode == 'native',
-                                onTap: () => onSetConnectionsMode('native'),
-                              ),
-                              _ModeButton(
-                                label: tr('Zashboard 面板'),
-                                icon: Icons.language_rounded,
-                                selected: connectionsTabMode == 'webview',
-                                onTap: () => onSetConnectionsMode('webview'),
-                              ),
-                            ],
-                          ),
+                      const SizedBox(height: 14),
+                      Material(
+                        color: palette.surface,
+                        clipBehavior: Clip.antiAlias,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          side: BorderSide(color: palette.border, width: 0.5),
                         ),
-                      ],
+                        child: AppConfigurationActions.forSetup(
+                          onImport: onImport,
+                          onBusyChanged: onImportBusyChanged,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -963,10 +1021,8 @@ class _PreferencesPage extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             _WizardNavButtons(
-              onBack: saving ? null : onBack,
-              onNext: saving ? null : onFinish,
-              nextLabel: tr('完成设置'),
-              busy: saving,
+              onBack: busy ? null : onBack,
+              onNext: busy ? null : onNext,
             ),
           ],
         ),
@@ -977,12 +1033,10 @@ class _PreferencesPage extends StatelessWidget {
 
 class _PreferenceSection extends StatelessWidget {
   final String title;
-  final String? description;
   final Widget child;
 
   const _PreferenceSection({
     required this.title,
-    this.description,
     required this.child,
   });
 
@@ -993,7 +1047,6 @@ class _PreferenceSection extends StatelessWidget {
     final cardBg = palette.surface;
     final cardBorder = palette.border;
     final textColor = palette.textPrimary;
-    final hintColor = palette.textSecondary;
 
     return Container(
       decoration: BoxDecoration(
@@ -1013,41 +1066,10 @@ class _PreferenceSection extends StatelessWidget {
               color: textColor,
             ),
           ),
-          if (description case final details?) ...[
-            const SizedBox(height: 4),
-            Text(
-              details,
-              style: TextStyle(fontSize: 12, color: hintColor, height: 1.45),
-            ),
-          ],
           const SizedBox(height: 14),
           child,
         ],
       ),
-    );
-  }
-}
-
-class _ModeButton extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _ModeButton({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return AdaptiveSelectionButton(
-      label: label,
-      icon: icon,
-      selected: selected,
-      onTap: onTap,
     );
   }
 }

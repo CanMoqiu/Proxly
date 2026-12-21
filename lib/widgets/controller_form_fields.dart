@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'app_buttons.dart';
 import '../l10n/app_locale.dart';
 import '../services/clash_host_validator.dart';
 import '../services/connection_settings_store.dart';
@@ -17,6 +18,7 @@ Future<RouterTool?> showControllerBackendPicker(
     context: context,
     builder: (_) => AppOptionsSheet<RouterTool>(
       title: tr('代理后端'),
+      sortByLabel: true,
       selectedValue: selected,
       options: [
         for (final tool in RouterTool.values)
@@ -73,6 +75,8 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
   @override
   Widget build(BuildContext context) {
     final backend = widget.backend;
+    final hasController = backend?.supportsClashApi ?? true;
+    final singBox = backend == RouterTool.singBox;
     final sshPortHint = ConnectionSettings.defaultSshPort.toString();
     return Column(
       children: [
@@ -98,10 +102,14 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
           ),
         ),
         Column(
-          spacing: 12,
+          spacing: AppControlLayout.rowGap,
           children: [
             _field(
-              '控制器地址',
+              singBox
+                  ? 'API 地址'
+                  : hasController
+                      ? '控制器地址'
+                      : '路由器地址',
               widget.address,
               ClashHostValidator.defaultAddress,
               'controller_address_field',
@@ -112,27 +120,29 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
               keyboardType: TextInputType.url,
               error: widget.addressError,
             ),
-            _field(
-              '控制器端口',
-              widget.port,
-              ClashHostValidator.defaultPort.toString(),
-              'controller_port_field',
-              defaultOnBlur: widget.fillControllerDefaultsOnBlur
-                  ? () =>
-                      ClashHostValidator.parseEndpoint(widget.address.text)
-                          ?.portText ??
-                      ClashHostValidator.defaultPort.toString()
-                  : null,
-              keyboardType: TextInputType.number,
-            ),
-            _field(
-              '控制器密钥',
-              widget.secret,
-              '可选',
-              'controller_secret_field',
-              obscure: !_showSecret,
-              onToggle: () => setState(() => _showSecret = !_showSecret),
-            ),
+            if (hasController)
+              _field(
+                singBox ? 'API 端口' : '控制器端口',
+                widget.port,
+                ClashHostValidator.defaultPort.toString(),
+                'controller_port_field',
+                defaultOnBlur: widget.fillControllerDefaultsOnBlur
+                    ? () =>
+                        ClashHostValidator.parseEndpoint(widget.address.text)
+                            ?.portText ??
+                        ClashHostValidator.defaultPort.toString()
+                    : null,
+                keyboardType: TextInputType.number,
+              ),
+            if (hasController)
+              _field(
+                singBox ? 'API 密钥' : '控制器密钥',
+                widget.secret,
+                '可选',
+                'controller_secret_field',
+                obscure: !_showSecret,
+                onToggle: () => setState(() => _showSecret = !_showSecret),
+              ),
             _field(
               'SSH 端口',
               widget.sshPort,
@@ -145,7 +155,7 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
             _field(
               'SSH 密钥',
               widget.sshSecret,
-              '可选',
+              hasController ? '可选' : '连接时需要',
               'ssh_secret_field',
               obscure: !_showSshSecret,
               onToggle: () => setState(() => _showSshSecret = !_showSshSecret),
@@ -259,11 +269,12 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
           constraints: const BoxConstraints(minHeight: 52),
           contentPadding:
               const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          suffixIconConstraints:
-              const BoxConstraints.tightFor(width: 40, height: 36),
+          suffixIconConstraints: const BoxConstraints.tightFor(
+              width: AppControlLayout.touchTarget,
+              height: AppControlLayout.touchTarget),
           suffixIcon: onToggle == null
               ? null
-              : IconButton(
+              : AppIconButton(
                   tooltip: tr(obscure ? '显示' : '隐藏'),
                   iconSize: 17,
                   padding: EdgeInsets.zero,

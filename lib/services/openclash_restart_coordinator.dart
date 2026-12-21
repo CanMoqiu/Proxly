@@ -1,11 +1,15 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'clash_config_file_service.dart';
 import 'connection_settings_store.dart';
 import 'clash_data_hub.dart';
 import 'clash_service.dart';
+import 'optional_settings_visibility.dart';
+import '../core/proxy_backends/sing_box_service.dart';
+import 'router_tool.dart';
 
 enum OpenClashRestartPhase {
   idle,
@@ -52,17 +56,33 @@ class OpenClashRestartCoordinator extends ChangeNotifier {
     this.requiredHealthyChecks = 2,
     this.verificationAttempts = 5,
     this.terminalStateDuration = const Duration(seconds: 6),
-  })  : _restartCommand = restartCommand ??
-            ((password) =>
-                ClashConfigFileService.restartOpenClash(password: password)),
+  })  : _restartCommand = restartCommand ?? _restartSelectedService,
         _restartWithLogCleanup = restartWithLogCleanup ??
             restartCommand ??
-            ((password) => ClashConfigFileService.restartOpenClash(
-                password: password, clearRuntimeLog: true)),
+            ((password) =>
+                _restartSelectedService(password, clearRuntimeLog: true)),
         _healthProbe = healthProbe ?? _defaultHealthProbe,
         _delay = delay ?? ((duration) => Future<void>.delayed(duration));
 
   static final instance = OpenClashRestartCoordinator();
+  static const clearLogPreferenceKey = 'clear_openclash_log_on_restart';
+
+  // Preserve the previous setting until an explicit choice overrides it.
+  static bool readManualLogCleanup(SharedPreferences prefs) =>
+      prefs.getBool(clearLogPreferenceKey) ??
+      OptionalSettingsVisibility.read(prefs);
+
+  static Future<void> setManualLogCleanup(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      if (!await prefs.setBool(clearLogPreferenceKey, enabled)) {
+        throw StateError('Could not save the OpenClash log cleanup setting');
+      }
+    } catch (_) {
+      await prefs.reload();
+      rethrow;
+    }
+  }
 
   final OpenClashRestartCommand _restartCommand;
   final OpenClashRestartCommand _restartWithLogCleanup;
@@ -87,7 +107,15 @@ class OpenClashRestartCoordinator extends ChangeNotifier {
   OpenClashRestartReason get reason => _reason;
   Object? get error => _error;
   bool get changesPersisted => _changesPersisted;
-  bool get canRetry => _retryRequest != null && !isBusy;
+  _RestartRequest? get _currentRetry {
+    if (_retryRequest?.connectionRevision !=
+        ConnectionSettingsStore.instance.revision) {
+      _retryRequest = null;
+    }
+    return _retryRequest;
+  }
+
+  bool get canRetry => _currentRetry != null && !isBusy;
 
   bool get isBusy => switch (_phase) {
         OpenClashRestartPhase.saving ||
@@ -126,7 +154,7 @@ class OpenClashRestartCoordinator extends ChangeNotifier {
   }) {
     final current = _inFlight;
     if (current != null) return current;
-    final request = _retryRequest;
+    final request = _currentRetry;
     if (request == null) {
       return Future.value(
         OpenClashRestartResult(
@@ -280,9 +308,27 @@ class OpenClashRestartCoordinator extends ChangeNotifier {
     super.dispose();
   }
 
+  static Future<void> _restartSelectedService(String? password,
+      {bool clearRuntimeLog = false}) async {
+    if (await ConnectionSettingsStore.instance.loadRouterTool() ==
+        RouterTool.singBox) {
+      await _defaultHealthProbe();
+      await SingBoxService.restart(password);
+      return;
+    }
+    await ClashConfigFileService.restartOpenClash(
+        password: password, clearRuntimeLog: clearRuntimeLog);
+  }
+
   static Future<void> _defaultHealthProbe() async {
     await ClashService.instance.loadConfig();
-    await ClashService.instance.getVersionInfo();
+    final info = await ClashService.instance.getVersionInfo();
+    if (ConnectionSettingsStore.instance.activeDevice?.routerTool ==
+            RouterTool.singBox &&
+        ProxyCore.fromClashVersion(info['coreVersion'] ?? '', meta: false) !=
+            ProxyCore.singBox) {
+      throw StateError('Expected sing-box');
+    }
   }
 }
 

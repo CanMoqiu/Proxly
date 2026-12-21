@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from package_android import ABIS
 
 
 def validate_destination(repository, release, tag, commit, version):
@@ -44,17 +45,29 @@ def main(platform):
         print('Verified private beta draft and source commit')
         return
     system, extension = ('Android', 'apk') if platform == 'android' else ('iOS', 'ipa')
-    package = root / 'dist' / platform / f'Proxly-{system}-{version}.{extension}'
-    digest = hashlib.sha256(package.read_bytes()).hexdigest()
-    manifest = package.with_suffix(f'.{extension}.sha256').read_text().split()
-    if manifest != [digest, package.name]:
-        raise ValueError('Package checksum does not match its build manifest')
-    build = json.loads((package.parent / f'build-info-{platform}.json').read_text())
-    if build['commit'] != commit:
-        raise ValueError('Package was built from a different commit')
-    # Do not clobber existing assets or publish the draft during build retries.
-    subprocess.run(['gh', 'release', 'upload', tag, str(package), '--repo', repository], check=True)
-    print(f'{package.name}\nSHA-256: {digest}')
+    packages = []
+    certificate = None
+    for abi in ([None, *ABIS] if platform == 'android' else [None]):
+        suffix = f'-{abi}' if abi else ''
+        package = root / 'dist' / platform / f'Proxly-{system}{suffix}-{version}.{extension}'
+        digest = hashlib.sha256(package.read_bytes()).hexdigest()
+        manifest = package.with_suffix(f'.{extension}.sha256').read_text().split()
+        if manifest != [digest, package.name]:
+            raise ValueError('Package checksum does not match its build manifest')
+        build = json.loads((package.parent / f'build-info-{platform}{suffix}.json').read_text())
+        if build['commit'] != commit:
+            raise ValueError('Package was built from a different commit')
+        if platform == 'android':
+            certificate = certificate or build['certificate_sha256']
+            if (not certificate or build['certificate_sha256'] != certificate
+                    or build['build_type'] != 'release' or build['file'] != package.name
+                    or build['sha256'] != digest
+                    or build['architectures'] != ([abi] if abi else list(ABIS))):
+                raise ValueError('Android package set is inconsistent')
+        packages.append(package)
+    # Validate the entire set before uploading the legacy universal APK first.
+    for package in packages:
+        subprocess.run(['gh', 'release', 'upload', tag, str(package), '--repo', repository], check=True)
 
 
 if __name__ == '__main__':

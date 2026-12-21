@@ -60,6 +60,14 @@ class ClashHostValidator {
     return ClashControllerEndpoint(hostname: hostname, port: port);
   }
 
+  static ({String address, String? error}) connectionEndpoint(
+      String address, String port,
+      {required bool sshOnly, String? savedPort}) {
+    final endpoint = fromFields(address, port);
+    if (!sshOnly || endpoint.error == null) return endpoint;
+    return fromFields(address, savedPort ?? '');
+  }
+
   static ({String address, String? error}) fromFields(
       String rawAddress, String rawPort) {
     final error = validationError(rawAddress);

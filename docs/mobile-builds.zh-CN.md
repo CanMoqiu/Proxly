@@ -30,8 +30,8 @@ gh run list --workflow mobile-builds.yml --limit 5
 
 | 产物 | 内容 |
 | --- | --- |
-| `proxly-android-release-<序号>` | 正式签名 APK、SHA-256、`build-info-android.json` |
-| `proxly-android-unsigned-<序号>` | `app-release-unsigned.apk`、SHA-256、`commit.txt` |
+| `proxly-android-release-<序号>` | 三份签名 APK、各自的 SHA-256 和构建清单，例如 `build-info-android.json` |
+| `proxly-android-unsigned-<序号>` | `app*-release-unsigned.apk`、SHA-256、`commit.txt` |
 | `proxly-android-debug-<序号>` | 独立调试 APK、摘要及构建信息 |
 | `proxly-ios-unsigned-<序号>` | IPA、SHA-256、`build-info-ios.json` |
 | `android-build-logs-*` / `ios-build-logs-*` | 分析、测试和编译日志 |
@@ -61,16 +61,16 @@ Actions 的 `release` 模式使用以下 Secrets 和仓库变量 `ANDROID_CERT_S
 
 打包时校验证书摘要，密钥在 runner 临时目录恢复并在结束后清除。不要将密钥或密码写入日志、缓存和附件。
 
-本地使用未跟踪的 `android/key.properties`，填写 `storeFile`（绝对路径）、`storeType=PKCS12`、`storePassword`、`keyAlias` 和 `keyPassword`：
+本地签名配置填写 `storeFile`（绝对路径）、`storeType=PKCS12`、`storePassword`、`keyAlias` 和 `keyPassword`。将配置保存在项目外的签名目录，并在未跟踪的 `android/local.properties` 中设置 `proxly.signing.properties` 为该配置文件的绝对路径。未设置时，Gradle 默认读取 `android/key.properties`。
 
 ```sh
 flutter pub get --enforce-lockfile
-flutter build apk --release --target-platform android-arm64,android-x64
+flutter build apk --release --target-platform android-arm64,android-x64 --split-per-abi
 ```
 
-两个架构打入同一 APK。32 位安卓系统请使用 26.8，包括运行 32 位系统的 ARM64 设备。
+同一次 GitHub Release 先上传通用包 `Proxly-Android-VERSION.apk`，再上传 `Proxly-Android-arm64-v8a-VERSION.apk` 和 `Proxly-Android-x86_64-VERSION.apk`。核对发布接口首个 APK 为通用包，兼容按顺序取件的旧客户端。新版优先匹配当前进程架构。32 位安卓系统请使用 26.8，包括运行 32 位系统的 ARM64 设备。
 
-签署 Actions 的待签包前，先核对 `commit.txt` 和待签 APK 的 SHA-256。使用 Android SDK Build Tools 按顺序对齐、签名和验证。示例中的 `KEYSTORE`、`KEY_ALIAS` 和 `VERSION` 分别替换为发布密钥库路径、别名和展示版本，按工具提示输入密码。参见 [zipalign](https://developer.android.com/tools/zipalign?hl=zh-cn) 和 [apksigner](https://developer.android.com/tools/apksigner?hl=zh-cn)。
+以下以通用包为例。两个分包分别使用 app-arm64-v8a-release-unsigned.apk 和 app-x86_64-release-unsigned.apk，按上面的文件名分别签名。签署 Actions 的待签包前，先核对 `commit.txt` 和待签 APK 的 SHA-256。使用 Android SDK Build Tools 按顺序对齐、签名和验证。示例中的 `KEYSTORE`、`KEY_ALIAS` 和 `VERSION` 分别替换为发布密钥库路径、别名和展示版本，按工具提示输入密码。参见 [zipalign](https://developer.android.com/tools/zipalign?hl=zh-cn) 和 [apksigner](https://developer.android.com/tools/apksigner?hl=zh-cn)。
 
 ```sh
 zipalign -P 16 4 app-release-unsigned.apk app-release-aligned.apk
@@ -79,7 +79,7 @@ zipalign -c -P 16 4 Proxly-Android-VERSION.apk
 apksigner verify --verbose --print-certs Proxly-Android-VERSION.apk
 ```
 
-签名后重新计算最终 APK 的 SHA-256，核对证书、包名、版本及 ARM64、x86_64 两套构建资源。
+签名后重新计算最终 APK 的 SHA-256，核对证书、包名、版本及各包对应的架构。
 
 官方发布证书 SHA-256 为 `938c46e51d9149a2cec9f3af7efc4da730894e9e1ec192b982c55a22fbb1c6d8`。26.5 使用不同的 Debug 证书，升级前需安全记录设置、卸载旧版后再安装；之后同签名版本可覆盖更新。自行签名的包不能覆盖官方包。
 
@@ -91,7 +91,7 @@ apksigner verify --verbose --print-certs Proxly-Android-VERSION.apk
 
 - 两端构建和适用测试成功；真机检查连接、代理切换、配置操作、后台恢复及覆盖更新。
 - 核对两端构建信息或 `commit.txt` 中的源码 SHA，以及包内版本和构建号。
-- 核对最终 APK 的证书和双架构完整性、IPA 的设备支持，以及两个安装包的 SHA-256。Android 使用本地签名时，以签名后的 APK 为准。
+- 核对最终 APK 的证书和各自的架构、IPA 的设备支持，以及所有安装包的 SHA-256。Android 使用本地签名时，以签名后的 APK 为准。
 - 发布前在 Release 中选定指向同一源码提交的纯版本标签，例如 `v26.11.2`。测试版标识写在标题和正文中。附件仅包含最终 APK 和 IPA，双端摘要写入中英文发布正文。
 
 正式版安装包名如 `Proxly-Android-26.10.apk`、`Proxly-iOS-26.10.ipa`；测试版保留第三段版本号。文件名和发布正文不展示内部构建号。仅在引入兼容性、签名或迁移变化的版本中说明相关影响。

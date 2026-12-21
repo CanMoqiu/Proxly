@@ -235,10 +235,7 @@ class _FloatingThemeBallState extends State<_FloatingThemeBall> {
       top: pos.dy,
       child: GestureDetector(
         key: const ValueKey('floating_theme_ball'),
-        onTap: () {
-          HapticFeedback.selectionClick();
-          ProxlyApp.toggleThemeOf(context);
-        },
+        onTap: () => ProxlyApp.toggleThemeOf(context),
         onLongPressStart: (d) {
           HapticFeedback.mediumImpact();
           setState(() {

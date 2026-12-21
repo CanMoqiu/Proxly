@@ -30,8 +30,8 @@ After completion, download artifacts from the matching run:
 
 | Artifact | Contents |
 | --- | --- |
-| `proxly-android-release-<number>` | Production-signed APK, SHA-256, `build-info-android.json` |
-| `proxly-android-unsigned-<number>` | `app-release-unsigned.apk`, SHA-256, and `commit.txt` |
+| `proxly-android-release-<number>` | Three signed APKs with individual SHA-256 digests and manifests such as `build-info-android.json` |
+| `proxly-android-unsigned-<number>` | `app*-release-unsigned.apk`, SHA-256, and `commit.txt` |
 | `proxly-android-debug-<number>` | Separate debug APK, digest, and build information |
 | `proxly-ios-unsigned-<number>` | IPA, SHA-256, `build-info-ios.json` |
 | `android-build-logs-*` / `ios-build-logs-*` | Analysis, test, and compiler logs |
@@ -61,16 +61,16 @@ The Actions `release` mode uses these Secrets and the repository variable `ANDRO
 
 Packaging verifies the certificate digest. The key is restored into the runner's temporary directory and removed afterward. Keep keys and passwords out of logs, caches, and attachments.
 
-For local builds, use an untracked `android/key.properties` containing `storeFile` (absolute path), `storeType=PKCS12`, `storePassword`, `keyAlias`, and `keyPassword`:
+For local builds, put `storeFile` (absolute path), `storeType=PKCS12`, `storePassword`, `keyAlias`, and `keyPassword` in a signing configuration file outside the project. Set `proxly.signing.properties` in the untracked `android/local.properties` to the absolute path of that file. If the setting is absent, Gradle reads `android/key.properties` by default.
 
 ```sh
 flutter pub get --enforce-lockfile
-flutter build apk --release --target-platform android-arm64,android-x64
+flutter build apk --release --target-platform android-arm64,android-x64 --split-per-abi
 ```
 
-Both architectures share one APK. Use 26.8 on a 32-bit Android system, including an ARM64 device running a 32-bit OS.
+Upload the universal Proxly-Android-VERSION.apk first, then Proxly-Android-arm64-v8a-VERSION.apk and Proxly-Android-x86_64-VERSION.apk to the same GitHub release. Verify the first APK in the release API is universal for older clients. New clients prefer the running ABI. Use 26.8 on a 32-bit Android system, including an ARM64 device running a 32-bit OS.
 
-Before signing an unsigned Actions artifact, verify `commit.txt` and its APK SHA-256. Use Android SDK Build Tools to align, sign, and verify the APK in that order. Replace `KEYSTORE`, `KEY_ALIAS`, and `VERSION` with the release keystore path, alias, and display version. Enter passwords when prompted. See [zipalign](https://developer.android.com/tools/zipalign) and [apksigner](https://developer.android.com/tools/apksigner).
+The example uses the universal package. Repeat for app-arm64-v8a-release-unsigned.apk and app-x86_64-release-unsigned.apk with their corresponding output names. Before signing an unsigned Actions artifact, verify `commit.txt` and its APK SHA-256. Use Android SDK Build Tools to align, sign, and verify the APK in that order. Replace `KEYSTORE`, `KEY_ALIAS`, and `VERSION` with the release keystore path, alias, and display version. Enter passwords when prompted. See [zipalign](https://developer.android.com/tools/zipalign) and [apksigner](https://developer.android.com/tools/apksigner).
 
 ```sh
 zipalign -P 16 4 app-release-unsigned.apk app-release-aligned.apk
@@ -79,7 +79,7 @@ zipalign -c -P 16 4 Proxly-Android-VERSION.apk
 apksigner verify --verbose --print-certs Proxly-Android-VERSION.apk
 ```
 
-Recalculate SHA-256 for the signed APK. Verify its certificate, app ID, version, and bundled ARM64 and x86_64 build files.
+Recalculate SHA-256 for the signed APK. Verify its certificate, app ID, version, and native libraries for the intended ABI set.
 
 The official certificate SHA-256 is `938c46e51d9149a2cec9f3af7efc4da730894e9e1ec192b982c55a22fbb1c6d8`. Version 26.5 used a different debug certificate: safely record settings, uninstall it, then install the new package. Later releases with the same signature support in-place updates. Independently signed packages cannot overwrite official ones.
 
@@ -91,7 +91,7 @@ Native compilation requires macOS, Xcode, and CocoaPods. Actions installs the pi
 
 - Confirm both builds and applicable tests pass. Check connection, proxy switching, configuration operations, background recovery, and in-place updates on real devices.
 - Verify the source SHA in each build's metadata or `commit.txt`, along with the version and build number in the package.
-- Verify the final APK certificate and both architectures, IPA device support, and both package digests. For local Android signing, verify the signed APK.
-- Before publishing, select a plain version tag such as `v26.11.2` that points to the same source commit. Mark test versions in the release title and notes. Attach the final APK and IPA and include both digests in Chinese and English.
+- Verify the certificate and expected architectures for each APK, IPA device support, and all package digests. For local Android signing, verify the signed APK.
+- Before publishing, select a plain version tag such as `v26.11.2` that points to the same source commit. Mark test versions in the release title and notes. Attach the three final APKs and the IPA and include all digests in Chinese and English.
 
 Examples of stable filenames are `Proxly-Android-26.10.apk` and `Proxly-iOS-26.10.ipa`. Test versions retain the third segment. Filenames and release notes omit internal build numbers. Describe compatibility, signing, or migration changes in the version that introduces them.

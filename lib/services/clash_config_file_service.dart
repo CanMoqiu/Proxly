@@ -9,6 +9,7 @@ import 'connection_settings_store.dart';
 import 'ssh_service.dart';
 import 'sftp_support_service.dart';
 import 'router_tool.dart';
+import '../core/proxy_backends/runtime_log.dart';
 
 class SshPasswordRequiredException implements Exception {
   const SshPasswordRequiredException();
@@ -237,6 +238,13 @@ class ClashConfigFileService {
   static Future<List<ClashConfigFile>> listFiles({
     String? password,
   }) async {
+    final demo = ConnectionSettingsStore.instance.demo;
+    if (demo != null) {
+      return [
+        for (final path in await demo.call('list') as List)
+          ClashConfigFile(path: path)
+      ];
+    }
     final settings = await loadSettings(passwordOverride: password);
     final output = await SshService.runText(
       settings.host,
@@ -264,6 +272,11 @@ class ClashConfigFileService {
     String? password,
     Future<String> Function(String)? readRunner,
   }) async {
+    final demo = ConnectionSettingsStore.instance.demo;
+    if (demo != null) {
+      return ClashActiveConfig(
+          file: ClashConfigFile(path: await demo.call('active')));
+    }
     final store = ConnectionSettingsStore.instance;
     final generation = store.deviceGeneration;
     final tool = await store.loadRouterTool();
@@ -415,6 +428,11 @@ class ClashConfigFileService {
   }) =>
       ConnectionSettingsStore.instance.runRemoteOperation(() async {
         final safePath = normalizeConfigFilePath(path);
+        final demo = ConnectionSettingsStore.instance.demo;
+        if (demo != null) {
+          await demo.call('select', {'path': safePath});
+          return;
+        }
         final settings = await loadSettings(passwordOverride: password);
         await SshService.execute(
           settings.host,
@@ -557,6 +575,10 @@ class ClashConfigFileService {
     String? password,
   }) async {
     final safePath = normalizeConfigFilePath(path);
+    final demo = ConnectionSettingsStore.instance.demo;
+    if (demo != null) {
+      return utf8.encode(await demo.call('read', {'path': safePath}));
+    }
     return _withSftp(password, safePath, (sftp) async {
       final stat = await _withTimeout(sftp.stat(safePath), 'SFTP stat');
       final size = stat.size;
@@ -617,6 +639,12 @@ class ClashConfigFileService {
           );
         }
 
+        final demo = ConnectionSettingsStore.instance.demo;
+        if (demo != null) {
+          await demo
+              .call('write', {'path': safePath, 'value': utf8.decode(bytes)});
+          return;
+        }
         final settings = await loadSettings(passwordOverride: password);
         _requireToolPath(safePath, settings.routerTool, writing: true);
         await SshService.withClient(
@@ -682,6 +710,11 @@ class ClashConfigFileService {
         final safeTarget = renamePathForFileName(safeSource, fileName);
         if (safeSource == safeTarget) return ClashConfigFile(path: safeSource);
 
+        final demo = ConnectionSettingsStore.instance.demo;
+        if (demo != null) {
+          await demo.call('rename', {'path': safeSource, 'value': safeTarget});
+          return ClashConfigFile(path: safeTarget);
+        }
         final settings = await loadSettings(passwordOverride: password);
         _requireToolPath(safeSource, settings.routerTool, writing: true);
         try {
@@ -774,6 +807,11 @@ class ClashConfigFileService {
   static Future<void> deleteFile(String path, {String? password}) =>
       ConnectionSettingsStore.instance.runRemoteOperation(() async {
         final safePath = normalizeConfigFilePath(path);
+        final demo = ConnectionSettingsStore.instance.demo;
+        if (demo != null) {
+          await demo.call('delete', {'path': safePath});
+          return;
+        }
         final settings = await loadSettings(passwordOverride: password);
         _requireToolPath(safePath, settings.routerTool, writing: true);
         await SshService.withClient(settings.host, settings.password,
@@ -870,21 +908,28 @@ class ClashConfigFileService {
     bool clearRuntimeLog = false,
   }) =>
       ConnectionSettingsStore.instance.runRemoteOperation(() async {
+        final demo = ConnectionSettingsStore.instance.demo;
+        if (demo != null) {
+          await demo.call('restart', {'clearLog': clearRuntimeLog});
+          return;
+        }
         final settings = await loadSettings(passwordOverride: password);
-        if (clearRuntimeLog && settings.routerTool == RouterTool.openClash) {
+        if (clearRuntimeLog) {
           await SshService.withClient(
             settings.host,
             settings.password,
             (client) async {
-              // Match OpenClash's LuCI runtime-log action on the same SSH session.
+              // Clear the selected backend log on the same trusted session.
               try {
-                await SshService.runCommandOnClient(
+                final result = await SshService.runCommandOnClient(
                   client,
-                  r'log=/tmp/openclash.log; [ ! -L "$log" ] && '
-                  r'{ [ ! -e "$log" ] || [ -f "$log" ]; } && : > "$log"',
+                  RuntimeLog.cleanup(settings.routerTool),
                 );
+                if (!result.confirmed) {
+                  throw StateError('Unconfirmed log cleanup');
+                }
               } catch (_) {
-                throw Exception(tr('清空 OpenClash 运行日志失败，未重启代理服务'));
+                throw Exception(tr('清空运行日志失败，未重启代理服务'));
               }
               await SshService.runCommandOnClient(
                   client, settings.routerTool.restartCommand);

@@ -10,6 +10,7 @@ import 'app_platform.dart';
 import 'clash_host_validator.dart';
 import 'connection_settings_store.dart';
 import 'controller_connection_state.dart';
+import 'router_tool.dart';
 
 class ClashConfig {
   final String host;
@@ -173,10 +174,11 @@ class ClashService {
       settings.host,
     );
     final token = settings.token;
-    _config =
-        host.isNotEmpty && ClashHostValidator.validationError(host) == null
-            ? ClashConfig(host: host, token: token)
-            : null;
+    _config = settings.routerTool.supportsClashApi &&
+            host.isNotEmpty &&
+            ClashHostValidator.validationError(host) == null
+        ? ClashConfig(host: host, token: token)
+        : null;
   }
 
   Future<void> ensureConfigLoaded() async {
@@ -187,7 +189,9 @@ class ClashService {
   bool get isConfigured =>
       _config != null ||
       (identical(this, _instance) &&
-          ConnectionSettingsStore.instance.activeDevice != null);
+          (ConnectionSettingsStore
+                  .instance.activeDevice?.routerTool.supportsClashApi ??
+              false));
 
   Future<T> _remote<T>(Future<T> Function() action) =>
       identical(this, _instance)
@@ -279,8 +283,7 @@ class ClashService {
         _ensureControllerSuccess(response);
       });
 
-  Future<T> _get<T>(
-          String path, T Function(Map<String, dynamic>) parser) =>
+  Future<T> _get<T>(String path, T Function(Map<String, dynamic>) parser) =>
       _getParsed(path, (response) => parser(jsonDecode(response.body)));
 
   Future<T> _getParsed<T>(
@@ -424,8 +427,8 @@ class ClashService {
         includeConnections: data.includeConnections);
   }
 
-  static Map<String, dynamic> _parseTrafficSnapshot(
-      Map<String, dynamic> data, {required bool includeConnections}) {
+  static Map<String, dynamic> _parseTrafficSnapshot(Map<String, dynamic> data,
+      {required bool includeConnections}) {
     final conns = data['connections'] as List? ?? [];
     final totals = {
       'downloadTotal': data['downloadTotal'] ?? 0,
@@ -547,7 +550,14 @@ class ClashService {
     final openclashVersion = data['openclash_version'] as String? ??
         data['clash_version'] as String?;
     final isMeta = data['meta'] as bool? ?? false;
-    final clashLabel = openclashVersion ?? (isMeta ? 'Clash.Meta' : 'Clash');
+    final isSingBox = ProxyCore.fromClashVersion(coreVersion, meta: isMeta) ==
+        ProxyCore.singBox;
+    final clashLabel = openclashVersion ??
+        (isSingBox
+            ? 'sing-box'
+            : isMeta
+                ? 'Clash.Meta'
+                : 'Clash');
     return {'clashVersion': clashLabel, 'coreVersion': coreVersion};
   }
 

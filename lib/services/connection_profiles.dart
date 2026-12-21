@@ -13,6 +13,7 @@ class DeviceProfile {
     required this.credentialsKey,
   });
 
+  bool get isDemo => id == DemoLoader.id;
   final String id, name, host;
   final int sshPort;
   final RouterTool routerTool;
@@ -64,6 +65,17 @@ class DeviceProfile {
       );
 
   Future<ConnectionSettings> _loadSettings() async {
+    if (isDemo) {
+      final loader = DemoLoader.instance;
+      await loader.start();
+      return ConnectionSettings(
+          deviceId: id,
+          host: loader.host,
+          token: loader.token,
+          sshPassword: 'offline',
+          routerTool: routerTool,
+          core: core);
+    }
     try {
       final raw =
           await AppSecureStorage.read(credentialsKey, preserveOnError: true);

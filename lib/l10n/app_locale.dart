@@ -29,6 +29,7 @@ class AppLocaleController extends ChangeNotifier {
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(preferenceKey);
+    final previous = _language;
     _language = switch (saved) {
       'zh_CN' || 'zh_HK' || 'zh_TW' => AppLanguage.simplifiedChinese,
       'en' => AppLanguage.english,
@@ -38,6 +39,7 @@ class AppLocaleController extends ChangeNotifier {
     if (saved != _storageValue(_language)) {
       await prefs.setString(preferenceKey, _storageValue(_language));
     }
+    if (previous != _language) notifyListeners();
   }
 
   Future<void> setLanguage(AppLanguage language) async {
@@ -104,6 +106,7 @@ class AppLanguagePicker extends StatelessWidget {
           context: context,
           builder: (_) => AppOptionsSheet<AppLanguage>(
             title: tr('切换语言'),
+            sortByLabel: true,
             selectedValue: current,
             options: [
               for (final value in AppLanguage.values)
@@ -137,6 +140,37 @@ const _english = <String, String>{
   '控制器设置': 'Controller settings',
   '名称': 'Name',
   '代理后端': 'Proxy backend',
+  'API 地址': 'API address',
+  'API 端口': 'API port',
+  'API 密钥': 'API secret',
+  '路由器地址': 'Router address',
+  '设备设置': 'Device settings',
+  '连接时需要': 'Required to connect',
+  '请输入 SSH 密钥': 'Enter the SSH password',
+  '无法确认运行状态，请在 LuCI 中查看': 'Status unknown. Check LuCI.',
+  '无法读取 PassWall，请检查 SSH 和 OpenWrt 上的 PassWall。':
+      'Could not read PassWall. Check SSH and PassWall on OpenWrt.',
+  '启动': 'Start',
+  '停止': 'Stop',
+  '未能确认 PassWall 操作结果，请刷新状态。':
+      'Could not confirm the PassWall operation. Refresh its status.',
+  '等待代理服务上线...': 'Waiting for the proxy service...',
+  '启动 PassWall？': 'Start PassWall?',
+  '停止 PassWall？': 'Stop PassWall?',
+  '启动 PassWall': 'Start PassWall',
+  '停止 PassWall': 'Stop PassWall',
+  'PassWall 已启动': 'PassWall started',
+  'PassWall 已停止': 'PassWall stopped',
+  '停止后，使用该代理的设备可能无法联网。': 'Devices using this proxy may lose network access.',
+  '将按路由器上的当前配置启动代理。': 'Start the proxy using the current router configuration.',
+  '重启 PassWall？': 'Restart PassWall?',
+  '重启 PassWall': 'Restart PassWall',
+  '重启期间，代理连接可能会暂时中断。': 'Proxy connections may briefly drop during the restart.',
+  'PassWall 已重启': 'PassWall restarted',
+  '默认代理运行中': 'Default proxy is running',
+  '未检测到默认代理进程': 'Default proxy process not detected',
+  'PassWall 已关闭': 'PassWall is disabled',
+  '默认节点': 'Default node',
   '自动识别': 'Detect automatically',
   '控制器端口': 'Controller port',
   '控制器端口必须为 1–65535 之间的整数':
@@ -155,6 +189,12 @@ const _english = <String, String>{
   '新增设备': 'Add device',
   '编辑设备': 'Edit device',
   '删除设备': 'Delete device',
+  '删除演示数据？': 'Delete demo data?',
+  '这是唯一的设备。删除后将返回引导页，保留应用偏好。也可以取消，先新增设备。':
+      'This is your only device. Deleting it returns you to setup and keeps your preferences. You can also cancel and add a device first.',
+  '将移除本机的演示包，其他设备不受影响。':
+      'This removes the demo package from this device. Other devices are unaffected.',
+  '删除并返回引导页': 'Delete and return to setup',
   '设备名称': 'Device name',
   '设备名称（可选）': 'Device name (optional)',
   '留空时使用控制器地址作为名称': 'Leave blank to use the controller address',
@@ -329,8 +369,6 @@ const _english = <String, String>{
   '完成': 'Done',
   '选择要编辑的文件，不改变当前运行配置。':
       'Choose a file to edit. The running configuration stays unchanged.',
-  '当前 YAML 配置有未保存修改，继续前要保存吗？':
-      'This YAML file has unsaved changes. Save before continuing?',
   '导出当前内容': 'Export current content',
   '选择 YAML 或上传新配置开始编辑':
       'Choose a YAML file or upload a configuration to start editing',
@@ -385,7 +423,8 @@ const _english = <String, String>{
   '重启代理服务？': 'Restart the proxy service?',
   '重启期间，代理连接会短暂中断。':
       'Proxy connections will briefly disconnect during the restart.',
-  '本次会先清空 OpenClash 运行日志。': 'The OpenClash runtime log will be cleared first.',
+  '本次会先清空代理运行日志。': 'The proxy runtime log will be cleared first.',
+  '重启前清空代理日志': 'Clear proxy logs before restart',
   '将使用当前设备已保存的 SSH 密码。': 'The saved SSH password for this device will be used.',
   '输入的密码会保存在 Proxly 的设备设置中。':
       'The password you enter will be saved in Proxly’s device settings.',
@@ -396,19 +435,20 @@ const _english = <String, String>{
   '显示密码': 'Show password',
   '隐藏密码': 'Hide password',
   '正在保存路由器密码': 'Saving the router password',
-  '清空 OpenClash 运行日志失败，未重启代理服务':
-      'Could not clear the OpenClash runtime log. The proxy service was not restarted.',
+  '清空运行日志失败，未重启代理服务':
+      'Could not clear the runtime log. The proxy service was not restarted.',
   '控制器连接与内核信息': 'Controller connection and core details',
   '订阅用量与剩余配额': 'Subscription usage and remaining quota',
   '活动连接、累计流量与实时速率': 'Active connections, total traffic, and live speeds',
   '处理缓存、连接与代理服务': 'Manage caches, connections, and the proxy service',
   '查看、切换和编辑 YAML 配置': 'View, switch, and edit YAML configurations',
   '调整代理模式与常用选项': 'Adjust the proxy mode and common options',
-  'Proxly 是一款 Android 和 iOS 软路由代理管理客户端。'
-          '支持切换多台设备、查看流量与连接，以及管理 OpenClash、Nikki 的 YAML 配置。':
-      'Proxly is a router proxy management client for Android and iOS. '
-          'Switch devices, monitor traffic and connections, and manage YAML configurations for OpenClash and Nikki.',
-  '查看功能、兼容要求与上手指南': 'Explore features, requirements, and setup',
+  '在 Android 和 iOS 上管理多台软路由。'
+          '查看流量与连接、管理 OpenClash 和 Nikki 的配置，并备份 Proxly 设置。':
+      'Manage multiple routers on Android and iOS. '
+          'Monitor traffic and connections, manage OpenClash and Nikki configurations, and back up Proxly settings.',
+  '查看首次设置、设备管理和配置备份的操作指南':
+      'See how to get started, manage devices, and back up settings',
   '查看各版本的改动与安装包': 'See release notes and downloads',
   '了解 IPA 下载、安装与续签': 'Learn how to download, install, and renew the IPA',
   '查看已知问题或提交反馈': 'Browse known issues or report a problem',
@@ -441,13 +481,11 @@ const _english = <String, String>{
   'SSH 端口必须为 1–65535 之间的整数': 'SSH port must be an integer between 1 and 65535',
   'SSH 密码（可选）': 'SSH password (optional)',
   'Token 错误': 'Invalid token',
-  'Zashboard 面板': 'Zashboard panel',
   'Zashboard 面板更新': 'Zashboard panel update',
   'Zashboard 是内置 Web 控制面板。新版可能调整页面结构，影响代理页和连接页的适配效果。更新完成后 Proxly 会自动重启以加载新面板。':
       'Zashboard is the built-in web control panel. New versions may change the page structure and affect the Proxy and Connections integrations. Proxly restarts automatically after the update.',
   '保存': 'Save',
   '保存设置': 'Save settings',
-  '保存修改？': 'Save changes?',
   '本地': 'Local',
   '本软件按"原样"提供，不附带任何明示或暗示的担保。':
       'This software is provided "as is", without warranty of any kind, express or implied.',
@@ -467,17 +505,15 @@ const _english = <String, String>{
   '代理': 'Proxy',
   '代理控制': 'Proxy control',
   '代理链路': 'Proxy chain',
-  '当前 YAML 配置有未保存修改，退出前要保存吗？':
-      'The current YAML configuration has unsaved changes. Save before leaving?',
   '当前更像是订阅链接或远程配置模式':
       'The current setup appears to use a subscription URL or remote configuration',
   '当前使用配置': 'Active configuration',
   '当前仍显示为订阅模式，请检查 OpenClash 配置':
       'The active source is still shown as subscription mode. Check the OpenClash configuration',
   '当前 Clash 内核不支持清理 DNS 缓存':
-      'The current Clash core does not support clearing the DNS cache',
+      'The current core does not support clearing the DNS cache',
   '当前 Clash 内核不支持关闭所有连接':
-      'The current Clash core does not support closing all connections',
+      'The current core does not support closing all connections',
   '导入配置': 'Import settings',
   '等待 Clash 重新上线...': 'Waiting for Clash to come back online...',
   '等待超时，请手动检查 Clash 状态': 'Timed out. Please check the Clash status manually',
@@ -498,8 +534,25 @@ const _english = <String, String>{
   '读取文件失败': 'Failed to read file',
   '读取更新检测设置失败': 'Failed to load update check setting',
   '保存更新检测设置失败': 'Failed to save update check setting',
-  '开启成功': 'Options shown',
-  '隐藏成功': 'Options hidden',
+  '更新版本': 'Update version',
+  '应用更新': 'App updates',
+  '自动检查更新': 'Check automatically',
+  '断开全部连接': 'Close all connections',
+  '允许局域网连接': 'Allow LAN connections',
+  '运行时间': 'Uptime',
+  '内存': 'Memory',
+  '演示数据': 'Demo',
+  '安装演示包失败，请重试。': 'Could not install the demo. Try again.',
+  '退出演示': 'Exit demo',
+  '演示配置': 'Demo configuration',
+  '删除演示设备及演示包？': 'Delete the demo device and package?',
+  '已清空模拟连接': 'Demo connections cleared',
+  '缺少 SFTP 组件': 'SFTP component missing',
+  '保存对配置的修改？': 'Save configuration changes?',
+  '放弃后将无法恢复未保存的修改。': 'Discarded changes cannot be recovered.',
+  '保存并退出': 'Save and exit',
+  '保存并切换': 'Save and switch',
+  '已保存': 'Saved',
   '保存设置失败，请重试': 'Could not save settings. Try again.',
   '读取中…': 'Loading…',
   '发布、分发、再授权及销售本软件的副本，但须保留上述版权声明与本许可声明。\n\n':
@@ -519,7 +572,7 @@ const _english = <String, String>{
   '更新中': 'Updating',
   '更新检测已关闭，可在关于页重新开启':
       'Update checks disabled. You can re-enable them on the About page.',
-  '功能介绍': 'Features',
+  '使用指南': 'User guide',
   '关于': 'About',
   '关于 Proxly': 'About Proxly',
   '规则': 'Rule',
@@ -541,23 +594,44 @@ const _english = <String, String>{
   '进站名': 'Inbound name',
   '开发者选项': 'Developer options',
   '高级选项': 'Advanced options',
+  '导入应用配置': 'Import app configuration',
+  '导出应用配置': 'Export app configuration',
+  '导入应用配置？': 'Import app configuration?',
+  '将应用文件中的偏好设置，并添加缺少的设备。新设备需要重新填写凭据。':
+      'Apply the preferences from this file and add missing devices. Enter credentials again for new devices.',
+  '将载入应用偏好和设备信息。下一步可填写设备凭据。':
+      'Load app preferences and device details. You can enter device credentials in the next step.',
+  '配置已载入，完成设置后保存': 'Configuration loaded. Finish setup to save it.',
+  '应用配置已导入': 'App configuration imported',
+  '应用配置已导出': 'App configuration exported',
+  '无法读取此 Proxly 配置文件': 'Could not read this Proxly configuration file',
+  '导入应用配置失败': 'Could not import app configuration',
+  '导出应用配置失败': 'Could not export app configuration',
   '清理 DNS 缓存': 'Clear DNS cache',
   '清理 DNS 缓存？': 'Clear DNS cache?',
   '清理 DNS 缓存超时，请检查控制器连接':
       'Clearing the DNS cache timed out. Check the controller connection',
-  '将清理 Clash 内核的 DNS 解析缓存。确定继续？':
-      'This clears the Clash core DNS cache. Continue?',
+  '将清理内核的 DNS 解析缓存。确定继续？': 'This clears the DNS cache. Continue?',
   '清理失败': 'Cleanup',
   '清理中': 'Clearing',
+  '清理': 'Clear',
+  '清理缓存': 'Clear cache',
+  '计算中…': 'Calculating…',
+  '无法统计': 'Size unavailable',
+  '缓存清理完成': 'Cache cleared',
+  '无法清理缓存，请重试': 'Unable to clear cache. Try again',
+  '约 {size}': 'About {size}',
+  '设置保存失败': 'Unable to save settings',
   '关闭连接': 'Close connections',
   '关闭所有连接？': 'Close all connections?',
   '关闭连接超时，请检查控制器连接':
       'Closing connections timed out. Check the controller connection',
-  '将立即关闭所有当前 Clash 代理连接，部分应用可能会自动重新连接。确定继续？':
-      'This immediately closes all active Clash proxy connections. Some apps may reconnect automatically. Continue?',
+  '将立即关闭当前所有代理连接，部分应用可能会自动重新连接。确定继续？':
+      'This immediately closes all active proxy connections. Some apps may reconnect automatically. Continue?',
   '关闭中': 'Closing',
   '关闭更新检测': 'Disable update checks',
   '开始设置': 'Get started',
+  '协议与声明': 'Legal documents',
   '使用须知': 'Terms of Use',
   '免责声明': 'Disclaimer',
   '隐私政策': 'Privacy Policy',
@@ -579,13 +653,11 @@ const _english = <String, String>{
   '立即重启': 'Restart now',
   '例如 192.168.1.1:9090': 'For example, 192.168.1.1:9090',
   '连接': 'Connections',
-  '连接 Tab 内容': 'Connections tab content',
   '连接ID': 'Connection ID',
   '连接类型': 'Connection type',
   '连接设置': 'Connection settings',
   '连接详情': 'Connection details',
   '连接信息': 'Connection information',
-  '连接页显示': 'Connections page display',
   '链接': 'Link',
   '流量信息': 'Traffic information',
   '路由器密码': 'Router password',
@@ -635,13 +707,13 @@ const _english = <String, String>{
   '清除 SSH 信任失败，请重试': 'Could not clear SSH trust. Please retry.',
   '继续编辑': 'Keep editing',
   '放弃修改': 'Discard changes',
-  '保存并继续': 'Save and continue',
   '保存语言失败，请重试': 'Could not save language. Please retry.',
   '保存 SSH 密码失败，请重试': 'Could not save the SSH password. Please retry.',
   '操作失败，请重试': 'Operation failed. Please retry.',
   '取消下载': 'Cancel download',
   '下载 IPA': 'Download IPA',
   '下载完成': 'Download complete',
+  '分享 IPA': 'Share IPA',
   '取消': 'Cancel',
   '稍后': 'Later',
   '去开启': 'Open settings',
@@ -746,9 +818,6 @@ const _english = <String, String>{
   '用于管理配置文件和重启 OpenClash':
       'Used to manage configuration files and restart OpenClash',
   '已用': 'Used',
-  '原生列表': 'Native list',
-  '原生列表更快，面板采用移动布局。':
-      'The native list is faster. The panel uses a mobile layout.',
   '源地址': 'Source address',
   '远程路径': 'Remote path',
   '远程路径需以 .yaml 或 .yml 结尾': 'The remote path must end with .yaml or .yml',
@@ -791,7 +860,7 @@ const _english = <String, String>{
   '直接读取并调整 OpenClash 当前运行参数':
       'Read and adjust the active OpenClash runtime settings',
   '运行模式': 'Running mode',
-  '所有 Clash 代理连接已关闭': 'All Clash proxy connections have been closed',
+  '所有代理连接已关闭': 'All proxy connections have been closed',
   '更新检测': 'Update checks',
   '增强': 'Enhanced',
   '兼容': 'Compatible',

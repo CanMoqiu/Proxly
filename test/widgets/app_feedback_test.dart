@@ -193,7 +193,7 @@ void main() {
     expect(banner, findsNothing);
   });
 
-  testWidgets('a feedback banner is removed as its source page exits',
+  testWidgets('a feedback banner survives page changes until it expires',
       (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -217,8 +217,16 @@ void main() {
     expect(find.text('route notice'), findsOneWidget);
 
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
-    await tester.pump();
-    expect(find.text('route notice'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.byType(_RouteFeedbackPage), findsNothing);
+    expect(find.text('route notice'), findsOneWidget);
+
+    await tester.tap(find.text('open route'));
+    await tester.pumpAndSettle();
+    expect(find.byType(_RouteFeedbackPage), findsOneWidget);
+    expect(find.text('route notice'), findsOneWidget);
+
+    await tester.pump(AppFeedback.normalDuration);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('app_feedback_banner')), findsNothing);
   });

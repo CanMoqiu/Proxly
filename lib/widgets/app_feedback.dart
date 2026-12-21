@@ -16,18 +16,6 @@ abstract final class AppFeedback {
   static OverlayEntry? _activeEntry;
   static VoidCallback? _activeEntryListener;
   static GlobalKey<_AppFeedbackBannerState>? _activeBannerKey;
-  static Animation<double>? _activeRouteAnimation;
-  static AnimationStatusListener? _activeRouteListener;
-
-  static void _detachRouteListener() {
-    final animation = _activeRouteAnimation;
-    final listener = _activeRouteListener;
-    if (animation != null && listener != null) {
-      animation.removeStatusListener(listener);
-    }
-    _activeRouteAnimation = null;
-    _activeRouteListener = null;
-  }
 
   static void _detachEntryListener() {
     final entry = _activeEntry;
@@ -40,7 +28,6 @@ abstract final class AppFeedback {
     if (generation != _generation) return;
     _activeTimer?.cancel();
     _activeTimer = null;
-    _detachRouteListener();
     final entry = _activeEntry;
     final banner = _activeBannerKey?.currentState;
     if (animate && banner != null) {
@@ -63,7 +50,6 @@ abstract final class AppFeedback {
     BuildContext context,
     String message, {
     AppFeedbackTone tone = AppFeedbackTone.info,
-    bool dismissOnRouteChange = true,
   }) {
     final palette = AppPalette.of(context);
     final accent = switch (tone) {
@@ -73,7 +59,7 @@ abstract final class AppFeedback {
     };
     _removeActive(_generation);
     final generation = ++_generation;
-    final overlay = Overlay.of(context);
+    final overlay = Overlay.of(context, rootOverlay: true);
     final bannerKey = GlobalKey<_AppFeedbackBannerState>();
     final entry = OverlayEntry(
       builder: (overlayContext) => _AppFeedbackBanner(
@@ -93,7 +79,6 @@ abstract final class AppFeedback {
       if (entry.mounted || _activeEntry != entry) return;
       _activeTimer?.cancel();
       _activeTimer = null;
-      _detachRouteListener();
       _detachEntryListener();
       _activeEntry = null;
       _activeBannerKey = null;
@@ -105,21 +90,6 @@ abstract final class AppFeedback {
       tone == AppFeedbackTone.error ? errorDuration : normalDuration,
       () => _removeActive(generation, animate: true),
     );
-
-    final route = ModalRoute.of(context);
-    if (dismissOnRouteChange && route is PageRoute<dynamic>) {
-      final animation = route.animation;
-      void handleRouteStatus(AnimationStatus status) {
-        if (status == AnimationStatus.reverse ||
-            status == AnimationStatus.dismissed) {
-          _removeActive(generation);
-        }
-      }
-
-      animation?.addStatusListener(handleRouteStatus);
-      _activeRouteAnimation = animation;
-      _activeRouteListener = handleRouteStatus;
-    }
   }
 }
 

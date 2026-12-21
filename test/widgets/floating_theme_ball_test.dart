@@ -5,8 +5,7 @@ import 'package:proxly/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets(
-      'theme ball gives feedback for theme changes and long-press dragging',
+  testWidgets('theme ball taps are silent and dragging starts with haptics',
       (tester) async {
     SharedPreferences.setMockInitialValues(
         {'show_floating_ball': true, 'theme_mode': 'light'});
@@ -26,7 +25,7 @@ void main() {
     await tester.tap(ball);
     await tester.pumpAndSettle();
     expect(ProxlyApp.activeThemeMode, ThemeMode.dark);
-    expect(haptics, ['HapticFeedbackType.selectionClick']);
+    expect(haptics, isEmpty);
     final start = tester.getCenter(ball);
     final gesture = await tester.startGesture(start);
     await tester.pump(const Duration(milliseconds: 700));
@@ -41,7 +40,7 @@ void main() {
     expect(tester.getCenter(ball).dx, lessThan(start.dx));
     await gesture.up();
     await tester.pumpAndSettle();
-    expect(haptics.length, 2);
+    expect(haptics.length, 1);
     await tester.pumpWidget(const SizedBox());
   },
       variant:

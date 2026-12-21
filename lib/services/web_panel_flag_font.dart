@@ -8,9 +8,14 @@ import 'package:flutter/services.dart';
 class WebPanelFlagFont {
   static const path = '/__proxly_flags.woff2';
   static const asset = 'assets/fonts/ProxlyFlags.woff2';
+  // The bundled v3.30.0 panel requests this byte-identical font by its own name.
+  static const bundledTwemojiPath =
+      '/assets/TwemojiMozilla-flags-B12sb_Bp.woff2';
 
   static Future<bool> handle(HttpRequest request) async {
-    if (request.uri.path != path) return false;
+    if (request.uri.path != path && request.uri.path != bundledTwemojiPath) {
+      return false;
+    }
     try {
       final bytes = await rootBundle.load(asset);
       request.response.headers.contentType = ContentType('font', 'woff2');

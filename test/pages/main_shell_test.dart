@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:proxly/app_route_observer.dart';
 import 'package:proxly/l10n/app_locale.dart';
 import 'package:proxly/pages/connections_page.dart';
@@ -10,7 +13,7 @@ import 'package:proxly/services/connection_settings_store.dart';
 import 'package:proxly/services/controller_connection_state.dart';
 import 'package:proxly/services/router_detection_session.dart';
 import 'package:proxly/services/router_tool.dart';
-import 'package:proxly/pages/native_connections_page.dart';
+import 'package:proxly/services/web_panel_service.dart';
 import 'package:proxly/pages/proxy_page.dart';
 import 'package:proxly/pages/settings_page.dart';
 import 'package:proxly/theme/app_theme.dart';
@@ -145,8 +148,73 @@ void main() {
       variant:
           TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
 
+  testWidgets('automatic updates check on cold launch and five-minute resume',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'app_language': 'en'});
+    await AppLocaleController.instance.load();
+    PackageInfo.setMockInitialValues(
+      appName: 'Proxly',
+      packageName: 'top.canmoqiu.proxly',
+      version: '26.13.0',
+      buildNumber: '42',
+      buildSignature: '',
+    );
+    final session = _CountingSession();
+    addTearDown(session.dispose);
+    var now = DateTime(2026, 12, 6);
+    var requests = 0;
+
+    Future<void> resumeAfter(Duration elapsed) async {
+      final binding = tester.binding;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      now = now.add(elapsed - const Duration(seconds: 1));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      now = now.add(const Duration(seconds: 1));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    }
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(AppLocaleScope(
+        controller: AppLocaleController.instance,
+        child: MaterialApp(
+          navigatorObservers: [shellRouteObserver],
+          home:
+              MainShell(detectionSession: session, backgroundClock: () => now),
+        ),
+      ));
+      await tester.pump(const Duration(seconds: 3));
+      expect(requests, 1);
+
+      await resumeAfter(const Duration(minutes: 5));
+      expect(requests, 1);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('last_update_check_stable');
+      await resumeAfter(const Duration(minutes: 4, seconds: 59));
+      expect(requests, 1);
+      await resumeAfter(const Duration(minutes: 5));
+      expect(requests, 2);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(requests, 2);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+        () => MockClient((request) async {
+              if (request.url.host != 'api.github.com') {
+                return http.Response('', 503);
+              }
+              requests++;
+              expect(request.url.path, '/repos/CanMoqiu/proxly/releases');
+              return http.Response('[{"tag_name":"v26.13.0"}]', 200);
+            }));
+  },
+      variant:
+          TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
+
   testWidgets(
-      'saving clears edited borders and leaving settings discards drafts',
+      'saving Nikki clears edited borders and opens Zashboard from the Proxy tab',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'app_language': 'en',
@@ -175,6 +243,8 @@ void main() {
     await tester.pumpAndSettle();
     final address = find.byKey(const ValueKey('controller_address_field'));
     final port = find.byKey(const ValueKey('controller_port_field'));
+    final token = find.byKey(const ValueKey('controller_secret_field'));
+    final sshSecret = find.byKey(const ValueKey('ssh_secret_field'));
     TextField field(Finder finder) => tester.widget<TextField>(finder);
     Color? editOutline(Finder finder) =>
         field(finder).decoration!.enabledBorder?.borderSide.color;
@@ -189,15 +259,31 @@ void main() {
       await tester.tap(backend);
       await tester.pumpAndSettle();
       final sheet = find.byWidgetPredicate((w) => w is AppOptionsSheet);
+      for (final label in ['sing-box', 'PassWall']) {
+        final choice = find.descendant(
+          of: sheet,
+          matching: find.widgetWithText(AppSheetOptionTile, label),
+        );
+        if (backendButton().label != label) {
+          expect(tester.widget<AppSheetOptionTile>(choice).onTap, isNotNull);
+        }
+      }
       await tester.tap(find.descendant(of: sheet, matching: find.text(option)));
       await tester.pumpAndSettle();
     }
 
     expect(backendButton().borderColor, isNull);
+    await chooseBackend('PassWall');
+    expect(token, findsNothing);
+    expect(sshSecret, findsOneWidget);
+    await chooseBackend('sing-box');
+    expect(token, findsOneWidget);
+    expect(sshSecret, findsOneWidget);
     await chooseBackend('Nikki');
     expect(backendButton().borderColor, orange);
     expect(editOutline(address), isNull);
     await tester.enterText(address, 'saved-router.local');
+    await tester.enterText(token, 'shared-controller-secret');
     await tester.pumpAndSettle();
     expect(editOutline(address), orange);
     expect(editOutline(port), isNull);
@@ -206,6 +292,8 @@ void main() {
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect((await store.load()).host, 'saved-router.local:9090');
+    final saved = await store.load();
+    expect(saved.token, 'shared-controller-secret');
     expect(editOutline(address), isNull);
     expect(backendButton().label, 'Nikki');
     expect(backendButton().borderColor, isNull);
@@ -222,6 +310,11 @@ void main() {
 
     await chooseBackend('OpenClash');
     expect(backendButton().borderColor, orange);
+    expect(field(token).controller!.text, 'shared-controller-secret');
+    await tester.enterText(sshSecret, 'shared-ssh-secret');
+    await chooseBackend('Nikki');
+    await chooseBackend('OpenClash');
+    expect(field(sshSecret).controller!.text, 'shared-ssh-secret');
     await tester.ensureVisible(address);
     await tester.enterText(address, 'discarded-router.local');
     await tester.enterText(port, '9098');
@@ -239,6 +332,13 @@ void main() {
     expect(editOutline(address), isNull);
     expect(editOutline(port), isNull);
     expect((await store.load()).host, 'saved-router.local:9090');
+
+    selectTab(1);
+    await tester.pump();
+    final proxy = tester.widget<ProxyPage>(find.byType(ProxyPage));
+    expect(proxy.asTab, isTrue);
+    expect((await store.load()).routerTool, RouterTool.nikki);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 7));
   });
@@ -247,7 +347,6 @@ void main() {
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'automatic_update_check_enabled': false,
-      'connections_tab_mode': 'webview',
     });
     await ConnectionSettingsStore.instance.initializeProfiles();
     await ClashService.instance.loadConfig();
@@ -285,7 +384,7 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
 
-  testWidgets('tabs mount on first visit and retain state while hidden',
+  testWidgets('web connections mounts on first visit despite the legacy mode',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'app_language': 'zh_CN',
@@ -305,8 +404,6 @@ void main() {
     await tester.pump();
     expect(find.byType(ProxyPage, skipOffstage: false), findsNothing);
     expect(find.byType(ConnectionsPage, skipOffstage: false), findsNothing);
-    expect(
-        find.byType(NativeConnectionsPage, skipOffstage: false), findsNothing);
     expect(find.byType(SettingsPage, skipOffstage: false), findsNothing);
 
     void select(int index) => tester
@@ -314,31 +411,84 @@ void main() {
         .onTap!(index);
     select(2);
     await tester.pump();
-    final page = find.byType(NativeConnectionsPage, skipOffstage: false);
+    final page = find.byType(ConnectionsPage, skipOffstage: false);
     final state = tester.state(page);
-    expect(tester.widget<NativeConnectionsPage>(page).active, isTrue);
+    expect(WebPanelSync.instance.connectionsTabActive, isTrue);
     select(0);
     await tester.pump();
     expect(tester.state(page), same(state));
-    expect(tester.widget<NativeConnectionsPage>(page).active, isFalse);
+    expect(WebPanelSync.instance.connectionsTabActive, isFalse);
     expect(TickerMode.valuesOf(tester.element(page)).enabled, isFalse);
     select(2);
     await tester.pump();
     expect(tester.state(page), same(state));
-    expect(tester.widget<NativeConnectionsPage>(page).active, isTrue);
+    expect(WebPanelSync.instance.connectionsTabActive, isTrue);
 
     navigator.currentState!.push(MaterialPageRoute<void>(
         builder: (_) => const Scaffold(body: Text('cover'))));
     await tester.pumpAndSettle();
-    expect(tester.widget<NativeConnectionsPage>(page).active, isFalse);
     navigator.currentState!.pop();
     await tester.pumpAndSettle();
-    expect(tester.widget<NativeConnectionsPage>(page).active, isTrue);
+    expect(tester.state(page), same(state));
+    expect(WebPanelSync.instance.connectionsTabActive, isTrue);
     expect(find.byType(ProxyPage, skipOffstage: false), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 4));
     expect(tester.takeException(), isNull);
   });
+
+  for (final tool in [RouterTool.singBox, RouterTool.passWall]) {
+    testWidgets('$tool hides both panel tabs and returns to Home on switch',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'app_language': 'en',
+        'automatic_update_check_enabled': false,
+        'show_console_button': true,
+      });
+      await AppLocaleController.instance.load();
+      final store = ConnectionSettingsStore.instance;
+      await store.initializeProfiles();
+      Future<void> selectBackend(RouterTool tool) => store.saveController(
+            host: 'router.local:9090',
+            deviceName: 'Lab',
+            token: '',
+            sshPassword: '',
+            routerTool: tool,
+          );
+
+      await selectBackend(RouterTool.nikki);
+      final session = _CountingSession();
+      addTearDown(session.dispose);
+      await tester.pumpWidget(AppLocaleScope(
+        controller: AppLocaleController.instance,
+        child: MaterialApp(
+          navigatorObservers: [shellRouteObserver],
+          home: MainShell(detectionSession: session),
+        ),
+      ));
+      BottomNavigationBar bar() =>
+          tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
+      expect(bar().items, hasLength(4));
+      bar().onTap!(2);
+      await tester.pump();
+      expect(find.byType(ConnectionsPage), findsOneWidget);
+
+      await selectBackend(tool);
+      await tester.pump();
+      expect(bar().items.map((item) => item.label), ['Home', 'Settings']);
+      expect(bar().currentIndex, 0);
+      expect(find.byType(ConnectionsPage, skipOffstage: false), findsNothing);
+      expect(find.byType(ProxyPage, skipOffstage: false), findsNothing);
+      expect(find.byTooltip('Console'), findsNothing);
+      expect(WebPanelSync.instance.connectionsTabActive, isFalse);
+
+      bar().onTap!(1);
+      await tester.pump();
+      expect(find.byType(SettingsPage), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 4));
+    });
+  }
 }
 
 class _CountingSession extends RouterDetectionSession {

@@ -1,3 +1,4 @@
+import '../app_buttons.dart';
 import 'dashboard_card_titles.dart';
 import 'package:flutter/material.dart';
 import '../../l10n/app_locale.dart';
@@ -143,7 +144,7 @@ class _StatusError extends StatelessWidget {
               ConstrainedBox(
                 constraints:
                     BoxConstraints(maxWidth: constraints.maxWidth * .45),
-                child: FilledButton(
+                child: AppActionButton(
                   style: DashboardButtonStyle.action,
                   onPressed: onRetry,
                   child: Text(tr('重试'), textAlign: TextAlign.center),

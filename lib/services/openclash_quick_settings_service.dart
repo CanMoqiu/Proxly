@@ -104,13 +104,20 @@ class OpenClashQuickSettingsService {
     bool preferLiveProxyMode = true,
     OpenClashCommandRunner? readRunner,
   }) async {
-    if (await _selectedTool() == RouterTool.generic) {
+    final tool = await _selectedTool();
+    if (!tool.supportsClashQuickSettings) {
+      throw UnsupportedError('No compatible quick settings adapter');
+    }
+    if (tool == RouterTool.generic) {
       return _loadGeneric();
     }
-    if (await _selectedTool() == RouterTool.nikki) {
+    if (tool == RouterTool.nikki) {
       return _nikki.load(readRunner: readRunner);
     }
-    final values = _parseKeyValues(await (readRunner ?? _run)(_readCommand));
+    final demo = ConnectionSettingsStore.instance.demo;
+    final values = _parseKeyValues(demo == null
+        ? await (readRunner ?? _run)(_readCommand)
+        : await demo.call('quick'));
     final rawRunMode = values['en_mode'] ?? '';
     var parsedRunMode = _parseRunMode(rawRunMode);
     var proxyMode =
@@ -161,7 +168,9 @@ class OpenClashQuickSettingsService {
       ConnectionSettingsStore.instance.runRemoteOperation(() async {
         _validateSingleChange(original: original, desired: desired, key: key);
         final tool = await _selectedTool();
-        if (original.routerTool != tool || desired.routerTool != tool) {
+        if (!tool.supportsClashQuickSettings ||
+            original.routerTool != tool ||
+            desired.routerTool != tool) {
           throw StateError(
               'Router tool changed; refresh before applying settings');
         }
@@ -188,6 +197,18 @@ class OpenClashQuickSettingsService {
         if (tool == RouterTool.nikki) {
           return _nikki.applyChange(
               original: original, desired: desired, key: key);
+        }
+        final demo = ConnectionSettingsStore.instance.demo;
+        if (demo != null) {
+          await demo.call('quick', {
+            'en_mode': _runModeValue(desired.baseMode, desired.runVariant),
+            'proxy_mode': desired.proxyMode.name,
+            'china_ip_route': _areaBypassValue(desired.areaBypass),
+            'enable_meta_sniffer': desired.snifferEnabled ? '1' : '0',
+            'enable_respect_rules': desired.dnsProxyEnabled ? '1' : '0',
+            'stream_auto_select': desired.streamUnlockEnabled ? '1' : '0'
+          });
+          return OpenClashQuickSettingApplyResult.success(await load());
         }
         if (_matches(key, original, desired)) {
           return OpenClashQuickSettingApplyResult.success(original);

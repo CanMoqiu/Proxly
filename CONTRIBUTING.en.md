@@ -50,6 +50,8 @@ Native pages use shared state; web panels access the controller API through a lo
 
 Keep each PR focused on one problem. Explain its purpose, user-visible changes, and actual test results, including platforms or device behavior that remain untested. Use [private reporting](SECURITY.en.md) for security issues.
 
+Follow the [button, icon, and component layout standards](docs/ui-controls.en.md) for new and existing UI. Pages supply the label, icon, state, and callback. Shared components own hit targets, silent feedback, and accessibility semantics.
+
 Write source comments only in English. Explain necessary design reasons, security boundaries, or compatibility constraints without restating the code or mixing languages. UI text and localization are exempt. Write Git commit and push descriptions in English and describe the actual changes.
 
 ## Documentation and repository language
