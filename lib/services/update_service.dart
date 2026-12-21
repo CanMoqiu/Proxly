@@ -1,6 +1,7 @@
 import '../l10n/app_locale.dart';
 // lib/services/update_service.dart
 import 'dart:io';
+import 'dart:ffi' show Abi;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -13,6 +14,14 @@ import 'github_download_accelerator.dart';
 import 'app_platform.dart';
 import 'app_version.dart';
 import 'version_comparator.dart';
+
+enum UpdateChannel {
+  stable('正式版'),
+  beta('测试版');
+
+  const UpdateChannel(this.label);
+  final String label;
+}
 
 class UpdateInfo {
   final String tag;
@@ -55,14 +64,17 @@ class UpdateDownloadSizeGuard {
 class UpdateService {
   UpdateService._()
       : _temporaryDirectory = getTemporaryDirectory,
-        _documentsDirectory = getApplicationDocumentsDirectory;
+        _documentsDirectory = getApplicationDocumentsDirectory,
+        _now = DateTime.now;
   @visibleForTesting
   UpdateService.forTesting({
     required Future<Directory> Function() temporaryDirectory,
     Future<Directory> Function() documentsDirectory =
         getApplicationDocumentsDirectory,
+    DateTime Function()? now,
   })  : _temporaryDirectory = temporaryDirectory,
-        _documentsDirectory = documentsDirectory;
+        _documentsDirectory = documentsDirectory,
+        _now = now ?? DateTime.now;
   static final instance = UpdateService._();
 
   static const _maxPackageBytes = 250 * 1024 * 1024;
@@ -70,18 +82,117 @@ class UpdateService {
 
   static const _repo = 'CanMoqiu/proxly';
   static const _prefKey = 'last_update_check';
+  static const _failedCheckKey = 'last_failed_update_check';
+  static const _successInterval = Duration(hours: 24);
+  static const _failureInterval = Duration(minutes: 5);
   static const _autoCheckKey = 'automatic_update_check_enabled';
   static const _skipKey = 'skipped_update_version';
+  static const _cachedAssetKey = 'cached_apk_url';
   static const _cachedTagKey = 'cached_apk_tag';
   static final _placeholderTag = RegExp(r'^untagged-[0-9a-f]+$');
   static final _releaseTitle = RegExp(
     r'^Proxly (\d{2}\.\d+(?:\.\d+)?)(?:（测试版）| \(Test version\))?$',
   );
+  static final _ipaFileName = RegExp(r'^Proxly-iOS-\d+\.\d+(?:\.\d+)?\.ipa$');
+  static const _ipaStagingPrefix = 'proxly-ipa-';
+  final Set<String> _activeIpaStages = {};
+  Future<void>? _ipaTemporaryCleanup;
+
+  Future<void> cleanupIpaTemporaryFiles() =>
+      _ipaTemporaryCleanup ??= _cleanupIpaTemporaryFiles()
+          .whenComplete(() => _ipaTemporaryCleanup = null);
+
+  Future<int> abandonedIpaBytes() async {
+    var bytes = 0;
+    await for (final (_, file) in _abandonedIpaStages()) {
+      if (file != null) bytes += await file.length();
+    }
+    return bytes;
+  }
+
+  Future<void> _cleanupIpaTemporaryFiles() async {
+    await for (final (stage, file) in _abandonedIpaStages()) {
+      if (_activeIpaStages.contains(stage.path) ||
+          FileSystemEntity.typeSync(stage.path, followLinks: false) !=
+              FileSystemEntityType.directory) {
+        continue;
+      }
+      if (file != null &&
+          FileSystemEntity.typeSync(file.path, followLinks: false) ==
+              FileSystemEntityType.file) {
+        file.deleteSync();
+      }
+      // Only delete empty directories; never recursively remove unrelated data.
+      if (stage.listSync(followLinks: false).isEmpty) stage.deleteSync();
+    }
+  }
+
+  Stream<(Directory, File?)> _abandonedIpaStages() async* {
+    if (!AppPlatform.isIOS) return;
+    final temp = await _temporaryDirectory();
+    await for (final entry in temp.list(followLinks: false)) {
+      if (entry is! Directory ||
+          !entry.uri.pathSegments
+              .where((part) => part.isNotEmpty)
+              .last
+              .startsWith(_ipaStagingPrefix) ||
+          _activeIpaStages.contains(entry.path)) {
+        continue;
+      }
+      final contents = await entry.list(followLinks: false).take(2).toList();
+      if (contents.isEmpty) {
+        yield (entry, null);
+      } else if (contents case [final File file]
+          when _ipaFileName.hasMatch(file.uri.pathSegments.last)) {
+        yield (entry, file);
+      }
+    }
+  }
+
+  /// Measure the instant size without replacing a retryable installer.
+  Future<int> cachedApkBytes() async {
+    final directory = await _temporaryDirectory();
+    final apk = File('${directory.path}/proxly_update.apk');
+    final type = await FileSystemEntity.type(apk.path, followLinks: false);
+    return switch (type) {
+      FileSystemEntityType.notFound => 0,
+      FileSystemEntityType.file => apk.length(),
+      _ => throw StateError('The cached Android installer is unavailable'),
+    };
+  }
 
   final ValueNotifier<UpdateInfo?> availableUpdate = ValueNotifier(null);
   final Future<Directory> Function() _temporaryDirectory;
   final Future<Directory> Function() _documentsDirectory;
+  final DateTime Function() _now;
   Future<void>? _apkCleanup;
+  Future<UpdateInfo?>? _updateCheck;
+  int _generation = 0;
+  static const _channelKey = 'update_channel';
+
+  Future<UpdateChannel> channel() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_channelKey);
+    for (final value in UpdateChannel.values) {
+      if (saved == value.name) return value;
+    }
+    return UpdateChannel.stable;
+  }
+
+  Future<void> setChannel(UpdateChannel value) async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      if (!await prefs.setString(_channelKey, value.name)) {
+        throw StateError('Could not save update channel');
+      }
+    } catch (_) {
+      await prefs.reload();
+      rethrow;
+    }
+    _generation++;
+    _updateCheck = null;
+    availableUpdate.value = null;
+  }
 
   /// Remove only our obsolete installer, never a newer APK awaiting installation.
   Future<void> cleanupInstalledApk() => _apkCleanup ??= _cleanupInstalledApk();
@@ -108,96 +219,188 @@ class UpdateService {
         return;
       }
       await prefs.remove(_cachedTagKey);
+      await prefs.remove(_cachedAssetKey);
     } catch (_) {
       // Cleanup must never prevent startup or remove a retryable update marker.
     }
   }
 
-  /// Silent checks suppress failures and respect automatic-check settings,
-  /// 24-hour throttling and skipped versions. Manual checks only honor skips.
+  /// Automatic checks honor skipped versions and use separate success and
+  /// retry intervals. Manual checks can find a skipped version again.
   Future<UpdateInfo?> checkForUpdate({required bool silent}) async {
     if (!AppPlatform.supportsUpdateChecks) return null;
-    final prefs = await SharedPreferences.getInstance();
-
-    if (silent) {
-      if (!(prefs.getBool(_autoCheckKey) ?? true)) return null;
-      final last = prefs.getInt(_prefKey) ?? 0;
-      final elapsed = DateTime.now().millisecondsSinceEpoch - last;
-      if (elapsed < const Duration(hours: 24).inMilliseconds) return null;
-    }
-
+    final generation = _generation;
     try {
-      final res = await http.get(
-        Uri.parse('https://api.github.com/repos/$_repo/releases/latest'),
-        headers: {'Accept': 'application/vnd.github.v3+json'},
-      ).timeout(const Duration(seconds: 10));
-
-      if (res.statusCode == 403) {
-        throw Exception(tr('GitHub API 请求频率超限，请稍后再试'));
-      }
-      if (res.statusCode != HttpStatus.ok) {
-        throw Exception(tr('GitHub API 请求失败 (${res.statusCode})'));
-      }
-
-      final decoded = jsonDecode(res.body);
-      if (decoded is! Map<String, dynamic>) {
-        throw Exception(tr('GitHub API 返回格式异常'));
-      }
-      final json = decoded;
-      final githubTag = (json['tag_name'] as String? ?? '').trim();
-      final info = await PackageInfo.fromPlatform();
-      final localTag = 'v${info.version}';
-
-      // Throttle successful checks even when no newer release is available.
-      await prefs.setInt(_prefKey, DateTime.now().millisecondsSinceEpoch);
-
-      if (githubTag.isEmpty) return null;
-      final hasPlaceholderTag = _placeholderTag.hasMatch(githubTag);
-      final tag =
-          hasPlaceholderTag ? _tagFromReleaseTitle(json['name']) : githubTag;
-      if (tag == null) throw FormatException(tr('版本格式异常'));
-      final comparison = compareNumericVersions(tag, localTag);
-      if (comparison == null) {
-        throw FormatException(tr('版本格式异常'));
-      }
-      if (comparison <= 0) return null;
-
-      if (prefs.getString(_skipKey) == tag) return null;
-
-      final assets =
-          (json['assets'] as List? ?? []).cast<Map<String, dynamic>>();
-      final isIOS = AppPlatform.isIOS;
-      final extension = isIOS ? '.ipa' : '.apk';
-      final platform = isIOS ? 'iOS' : 'Android';
-      // A placeholder tag is usable only when the package confirms the title.
-      final expectedName =
-          'Proxly-$platform-${displayAppVersion(tag)}$extension';
-      final asset = assets.firstWhere((asset) {
-        final name = asset['name'] as String? ?? '';
-        final matchesName =
-            hasPlaceholderTag ? name == expectedName : name.endsWith(extension);
-        return matchesName &&
-            (asset['browser_download_url'] as String? ?? '').trim().isNotEmpty;
-      }, orElse: () => {});
-      if (asset.isEmpty) return null;
-      final downloadUrl = (asset['browser_download_url'] as String).trim();
-
-      final update = UpdateInfo(
-        tag: tag,
-        apkUrl: isIOS ? '' : downloadUrl,
-        ipaUrl: isIOS ? downloadUrl : '',
-        sha256: _parseSha256Digest(asset['digest'] as String?),
-        body: json['body'] as String?,
-      );
-      availableUpdate.value = update;
-      return update;
-    } catch (e) {
-      if (silent) {
-        await prefs.setInt(_prefKey, DateTime.now().millisecondsSinceEpoch);
+      final prefs = await SharedPreferences.getInstance();
+      if (silent && !(prefs.getBool(_autoCheckKey) ?? true)) return null;
+      final selected = await channel();
+      if (generation != _generation) return null;
+      final suffix = '_${selected.name}';
+      if (silent &&
+          (_updateCheck != null ||
+              _checkedWithin(
+                  prefs.getInt(_prefKey + suffix), _successInterval) ||
+              _checkedWithin(
+                  prefs.getInt(_failedCheckKey + suffix), _failureInterval))) {
         return null;
+      }
+      final pending = _updateCheck ??=
+          _checkAndRecord(prefs, selected, generation).whenComplete(() {
+        if (generation == _generation) _updateCheck = null;
+      });
+      final update = await pending;
+      if (generation != _generation) return null;
+      final skippedTag = silent ? prefs.getString(_skipKey + suffix) : null;
+      if (update != null &&
+          skippedTag != null &&
+          compareNumericVersions(update.tag, skippedTag) == 0) {
+        return null;
+      }
+      availableUpdate.value = update;
+      return silent && !(prefs.getBool(_autoCheckKey) ?? true) ? null : update;
+    } catch (_) {
+      if (silent || generation != _generation) return null;
+      rethrow;
+    }
+  }
+
+  bool _checkedWithin(int? timestamp, Duration interval) {
+    if (timestamp == null) return false;
+    final elapsed = _now().millisecondsSinceEpoch - timestamp;
+    return elapsed >= 0 && elapsed < interval.inMilliseconds;
+  }
+
+  Future<UpdateInfo?> _checkAndRecord(
+      SharedPreferences prefs, UpdateChannel selected, int generation) async {
+    final suffix = '_${selected.name}';
+    try {
+      final update = await _fetchUpdate(selected, generation);
+      if (generation == _generation) {
+        await prefs.setInt(_prefKey + suffix, _now().millisecondsSinceEpoch);
+      }
+      return update;
+    } catch (_) {
+      if (generation == _generation) {
+        await prefs.setInt(
+            _failedCheckKey + suffix, _now().millisecondsSinceEpoch);
       }
       rethrow;
     }
+  }
+
+  Future<UpdateInfo?> _fetchUpdate(
+      UpdateChannel selected, int generation) async {
+    final installed =
+        NumericVersion.tryParse((await PackageInfo.fromPlatform()).version);
+    if (installed == null) throw FormatException(tr('版本格式异常'));
+    var highest = installed;
+    UpdateInfo? best;
+    // Follow pagination on the fixed API origin, never an arbitrary Link URL.
+    for (var page = 1; generation == _generation; page++) {
+      final res = await http.get(
+        Uri.https('api.github.com', '/repos/$_repo/releases',
+            {'per_page': '100', 'page': '$page'}),
+        headers: {'Accept': 'application/vnd.github.v3+json'},
+      ).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 403) throw Exception(tr('GitHub API 请求频率超限，请稍后再试'));
+      if (res.statusCode != HttpStatus.ok) {
+        throw Exception(tr('GitHub API 请求失败 (${res.statusCode})'));
+      }
+      final releases = jsonDecode(utf8.decode(res.bodyBytes));
+      if (releases is! List) throw FormatException(tr('GitHub API 返回格式异常'));
+      for (final release in releases.whereType<Map<String, dynamic>>()) {
+        if (release['draft'] == true) continue;
+        final raw = release['tag_name'];
+        if (raw is! String) continue;
+        final placeholder = _placeholderTag.hasMatch(raw.trim());
+        final tag =
+            placeholder ? _tagFromReleaseTitle(release['name']) : raw.trim();
+        if (tag == null) continue;
+        final version = NumericVersion.tryParse(tag);
+        if (version == null ||
+            version.parts.length < 2 ||
+            version.parts.length > 3 ||
+            version.compareTo(highest) <= 0 ||
+            (selected == UpdateChannel.stable &&
+                (isTestAppVersion(tag) || release['prerelease'] == true))) {
+          continue;
+        }
+        final info = _platformUpdate(release, tag, placeholder);
+        if (info == null) continue;
+        best = info;
+        highest = version;
+      }
+      if (releases.isEmpty ||
+          !(res.headers['link'] ?? '').contains('rel="next"')) {
+        break;
+      }
+    }
+    return best;
+  }
+
+  UpdateInfo? _platformUpdate(
+      Map<String, dynamic> release, String tag, bool placeholder) {
+    final assets = release['assets'];
+    if (assets is! List) return null;
+    final ios = AppPlatform.isIOS;
+    final extension = ios ? '.ipa' : '.apk';
+    final platform = ios ? 'iOS' : 'Android';
+    final expected = 'Proxly-$platform-${displayAppVersion(tag)}$extension';
+    final abi = switch (Abi.current()) {
+      Abi.androidArm64 => 'arm64-v8a',
+      Abi.androidX64 => 'x86_64',
+      _ => null,
+    };
+    final candidates = <String, UpdateInfo>{};
+    for (final asset in assets.whereType<Map<String, dynamic>>()) {
+      final name = asset['name'];
+      final rawUrl = asset['browser_download_url'];
+      if (name is! String ||
+          rawUrl is! String ||
+          !name.endsWith(extension) ||
+          (ios && placeholder && name != expected)) {
+        continue;
+      }
+      final url = rawUrl.trim();
+      final uri = Uri.tryParse(url);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.host != 'github.com' ||
+          !uri.path
+              .toLowerCase()
+              .startsWith('/${_repo.toLowerCase()}/releases/download/')) {
+        continue;
+      }
+      final info = UpdateInfo(
+        tag: tag,
+        apkUrl: ios ? '' : url,
+        ipaUrl: ios ? url : '',
+        sha256: _parseSha256Digest(
+            asset['digest'] is String ? asset['digest'] as String : null),
+        body: release['body'] is String ? release['body'] as String : null,
+      );
+      if (candidates.containsKey(name)) return null;
+      candidates[name] = info;
+    }
+    if (ios) return candidates[expected] ?? candidates.values.firstOrNull;
+    return selectAndroidAsset(candidates, displayAppVersion(tag), abi,
+        placeholder: placeholder);
+  }
+
+  @visibleForTesting
+  static UpdateInfo? selectAndroidAsset(
+      Map<String, UpdateInfo> assets, String version, String? abi,
+      {bool placeholder = false}) {
+    final base = 'Proxly-Android-$version';
+    if (abi == 'arm64-v8a' || abi == 'x86_64') {
+      final split = assets['Proxly-Android-$abi-$version.apk'];
+      if (split != null) return split;
+    }
+    final universal = assets['$base.apk'];
+    if (universal != null || placeholder || assets.length != 1) {
+      return universal;
+    }
+    return assets['app.apk'] ?? assets['Proxly-mobile-$version.apk'];
   }
 
   String? _tagFromReleaseTitle(Object? value) {
@@ -225,10 +428,17 @@ class UpdateService {
     return match?.group(1);
   }
 
-  /// Skip this version in subsequent automatic and manual checks.
+  /// Dismiss this version and suppress subsequent automatic reminders for it.
   Future<void> skipVersion(String tag) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_skipKey, tag);
+    final selected = await channel();
+    if (!await prefs.setString('${_skipKey}_${selected.name}', tag)) {
+      throw StateError('Could not save the skipped update version');
+    }
+    final available = availableUpdate.value;
+    if (available != null && compareNumericVersions(available.tag, tag) == 0) {
+      availableUpdate.value = null;
+    }
   }
 
   Future<bool> _isLikelyPackage(File file, _UpdatePackage package) async {
@@ -254,11 +464,13 @@ class UpdateService {
   }
 
   // Return a cached APK only when it still looks like an APK.
-  Future<File?> _getCachedApk(String tag, String? expectedSha256) async {
+  Future<File?> _getCachedApk(
+      String tag, String url, String? expectedSha256) async {
     final prefs = await SharedPreferences.getInstance();
     final tempDir = await _temporaryDirectory();
     final file = File('${tempDir.path}/proxly_update.apk');
-    if (prefs.getString(_cachedTagKey) != tag) {
+    if (prefs.getString(_cachedTagKey) != tag ||
+        prefs.getString(_cachedAssetKey) != url) {
       if (await file.exists()) await file.delete();
       return null;
     }
@@ -299,7 +511,7 @@ class UpdateService {
     // Finish startup cleanup before writing into the same installer cache path.
     await cleanupInstalledApk();
     if (cancelled.value) throw const _CancelException();
-    final cached = await _getCachedApk(tag, expectedSha256);
+    final cached = await _getCachedApk(tag, url, expectedSha256);
     if (cancelled.value) throw const _CancelException();
     if (cached != null) {
       onProgress(1.0);
@@ -317,6 +529,7 @@ class UpdateService {
       cancelled,
     );
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_cachedAssetKey, url);
     await prefs.setString(_cachedTagKey, tag);
     return file;
   }
@@ -351,7 +564,8 @@ class UpdateService {
 
     // Keep partial files outside the Documents directory exposed in Files.
     final tempDir = await _temporaryDirectory();
-    final staging = await tempDir.createTemp('proxly-ipa-');
+    final staging = tempDir.createTempSync(_ipaStagingPrefix);
+    _activeIpaStages.add(staging.path);
     final stagedFile = File('${staging.path}/$fileName');
     try {
       await _downloadPackage(
@@ -367,8 +581,12 @@ class UpdateService {
       if (cancelled.value) throw const _CancelException();
       return await stagedFile.rename(file.path);
     } finally {
-      if (await stagedFile.exists()) await stagedFile.delete();
-      await staging.delete();
+      try {
+        if (await stagedFile.exists()) await stagedFile.delete();
+        await staging.delete();
+      } finally {
+        _activeIpaStages.remove(staging.path);
+      }
     }
   }
 

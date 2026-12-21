@@ -2,19 +2,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../widgets/app_buttons.dart';
 import '../../l10n/app_locale.dart';
 import '../../widgets/adaptive_ui.dart';
 import '../../widgets/app_feedback.dart';
 import '../../widgets/app_popup.dart';
 
-enum _LegalDocument {
+enum AppLegalDocument {
   terms('使用须知'),
   disclaimer('免责声明'),
   privacy('隐私政策');
 
-  const _LegalDocument(this.title);
+  const AppLegalDocument(this.title);
 
   final String title;
+
+  void open(BuildContext context, Locale locale) {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final body = DefaultAssetBundle.of(context).loadString(
+      'assets/onboarding/$name.${locale.languageCode}.md',
+    );
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => _LegalDocumentPage(title: tr(title), body: body),
+    ));
+  }
 }
 
 class SetupLegalConsent extends StatelessWidget {
@@ -37,11 +48,12 @@ class SetupLegalConsent extends StatelessWidget {
             sentence: tr('请阅读并同意《使用须知》、《免责声明》及《隐私政策》后继续。'),
           ),
           actions: [
-            TextButton(
+            AppActionButton(
+              variant: AppButtonVariant.text,
               onPressed: () => AppPopup.close(context, false),
               child: Text(tr('不同意')),
             ),
-            FilledButton(
+            AppActionButton(
               onPressed: () => AppPopup.close(context, true),
               child: Text(tr('同意并继续')),
             ),
@@ -78,7 +90,7 @@ class _LegalLinks extends StatelessWidget {
   Widget build(BuildContext context) {
     final locale = AppLocaleScope.watch(context).locale;
     final labels = {
-      for (final document in _LegalDocument.values)
+      for (final document in AppLegalDocument.values)
         (locale.languageCode == 'zh'
             ? '《${document.title}》'
             : tr(document.title)): document,
@@ -92,7 +104,6 @@ class _LegalLinks extends StatelessWidget {
       minimumSize: Size.zero,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.standard,
-      splashFactory: NoSplash.splashFactory,
       animationDuration: Duration.zero,
     ).copyWith(
       overlayColor: WidgetStateProperty.resolveWith(
@@ -111,21 +122,12 @@ class _LegalLinks extends StatelessWidget {
       spans.add(WidgetSpan(
         alignment: PlaceholderAlignment.baseline,
         baseline: TextBaseline.alphabetic,
-        child: TextButton(
+        child: AppActionButton(
+          variant: AppButtonVariant.text,
+          showPressFeedback: false,
           key: ValueKey('setup_legal_${document.name}'),
           style: buttonStyle,
-          onPressed: () {
-            if (ModalRoute.of(context)?.isCurrent != true) return;
-            final body = DefaultAssetBundle.of(context).loadString(
-              'assets/onboarding/${document.name}.${locale.languageCode}.md',
-            );
-            Navigator.of(context).push<void>(MaterialPageRoute(
-              builder: (_) => _LegalDocumentPage(
-                title: tr(document.title),
-                body: body,
-              ),
-            ));
-          },
+          onPressed: () => document.open(context, locale),
           child: Text(label),
         ),
       ));

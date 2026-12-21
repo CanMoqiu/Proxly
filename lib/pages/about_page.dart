@@ -1,12 +1,13 @@
 import 'dart:async';
 
+import '../widgets/app_buttons.dart';
 import '../widgets/app_popup.dart';
 import '../l10n/app_locale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../services/optional_settings_visibility.dart';
+import '../features/onboarding/setup_legal.dart';
 import '../services/update_service.dart';
 import '../services/app_platform.dart';
 import '../services/app_licenses.dart';
@@ -27,8 +28,8 @@ class AboutPage extends StatefulWidget {
 
 class _AboutPageState extends State<AboutPage> {
   static const _appName = 'Proxly';
-  static const _description = 'Proxly 是一款 Android 和 iOS 软路由代理管理客户端。'
-      '支持切换多台设备、查看流量与连接，以及管理 OpenClash、Nikki 的 YAML 配置。';
+  static const _description = '在 Android 和 iOS 上管理多台软路由。'
+      '查看流量与连接、管理 OpenClash 和 Nikki 的配置，并备份 Proxly 设置。';
   static const _githubRepo = 'CanMoqiu/Proxly';
   static const _mitLicenseEnglish = '''Copyright (c) 2026 CanMoqiu
 
@@ -58,8 +59,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   UpdateInfo? _latestInfo;
   bool? _automaticCheckEnabled;
   bool _changingAutomaticCheck = false;
-  int _appIconTaps = 0;
-  bool _changingOptionalSettingsVisibility = false;
+  UpdateChannel? _channel;
+  bool _changingChannel = false;
+  int _checkId = 0;
 
   @override
   void initState() {
@@ -76,7 +78,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     final info = UpdateService.instance.availableUpdate.value;
     setState(() {
       _latestInfo = info;
-      if (info != null) _updateState = _UpdateState.available;
+      if (_updateState == _UpdateState.checking) return;
+      if (info != null) {
+        _updateState = _UpdateState.available;
+      } else if (_updateState == _UpdateState.available) {
+        _updateState = _UpdateState.idle;
+      }
     });
   }
 
@@ -88,27 +95,39 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     super.dispose();
   }
 
-  Future<void> _onAppIconTap() async {
-    if (_changingOptionalSettingsVisibility || ++_appIconTaps < 5) return;
-    _appIconTaps = 0;
-    _changingOptionalSettingsVisibility = true;
+  Future<void> _selectChannel() async {
+    if (_changingChannel) return;
+    final selected = await AppPopup.sheet<UpdateChannel>(
+      context: context,
+      builder: (_) => AppOptionsSheet<UpdateChannel>(
+        title: tr('更新版本'),
+        selectedValue: _channel,
+        sortByLabel: true,
+        options: [
+          for (final option in UpdateChannel.values)
+            AppSheetOption(value: option, label: tr(option.label)),
+        ],
+      ),
+    );
+    if (!mounted || selected == null || selected == _channel) return;
+    setState(() => _changingChannel = true);
     try {
-      final visible = await OptionalSettingsVisibility.toggle();
+      await UpdateService.instance.setChannel(selected);
       if (!mounted) return;
-      AppFeedback.showSnackBar(
-        context,
-        tr(visible ? '开启成功' : '隐藏成功'),
-        tone: AppFeedbackTone.success,
-      );
+      _checkId++;
+      setState(() {
+        _channel = selected;
+        _latestInfo = null;
+        _updateState = _UpdateState.idle;
+      });
+      unawaited(_checkUpdate());
     } catch (_) {
-      if (!mounted) return;
-      AppFeedback.showSnackBar(
-        context,
-        tr('保存设置失败，请重试'),
-        tone: AppFeedbackTone.error,
-      );
+      if (mounted) {
+        AppFeedback.showSnackBar(context, tr('保存更新检测设置失败'),
+            tone: AppFeedbackTone.error);
+      }
     } finally {
-      _changingOptionalSettingsVisibility = false;
+      if (mounted) setState(() => _changingChannel = false);
     }
   }
 
@@ -138,10 +157,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   Future<void> _loadAutomaticCheckPreference() async {
     try {
       final enabled = await UpdateService.instance.isAutomaticCheckEnabled();
-      if (mounted) setState(() => _automaticCheckEnabled = enabled);
+      if (!mounted) return;
+      setState(() => _automaticCheckEnabled = enabled);
+      final selected = await UpdateService.instance.channel();
+      if (mounted && _channel == null) setState(() => _channel = selected);
     } catch (_) {
       if (!mounted) return;
-      setState(() => _automaticCheckEnabled = true);
+      setState(() => _automaticCheckEnabled ??= true);
       AppFeedback.showSnackBar(
         context,
         tr('读取更新检测设置失败'),
@@ -175,10 +197,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   Future<void> _checkUpdate() async {
     if (_updateState == _UpdateState.checking) return;
     _updateStatusTimer?.cancel();
+    final id = ++_checkId;
     setState(() => _updateState = _UpdateState.checking);
     try {
       final info = await UpdateService.instance.checkForUpdate(silent: false);
-      if (!mounted) return;
+      if (!mounted || id != _checkId) return;
       if (info == null) {
         setState(() => _updateState = _UpdateState.upToDate);
         _updateStatusTimer = Timer(const Duration(seconds: 3), () {
@@ -193,7 +216,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         });
       }
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || id != _checkId) return;
       setState(() => _updateState = _UpdateState.failed);
       AppFeedback.showSnackBar(
         context,
@@ -218,10 +241,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           ],
         ),
         actions: [
-          TextButton(
+          AppActionButton(
+              variant: AppButtonVariant.text,
               onPressed: () => AppPopup.close(context, false),
               child: Text(tr('取消'))),
-          FilledButton(
+          AppActionButton(
               onPressed: () => AppPopup.close(context, true),
               child: Text(tr('继续'))),
         ],
@@ -242,109 +266,97 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   }
 
   Widget _buildUpdateButton(Color hintColor) {
-    final blue = Theme.of(context).colorScheme.primary;
+    final scheme = Theme.of(context).colorScheme;
     final red = AppPalette.of(context).error;
-
-    Widget pill({
-      required Color borderColor,
-      Color? fillColor,
-      required Widget child,
-      VoidCallback? onTap,
-    }) {
-      return GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
-          decoration: BoxDecoration(
-            color: fillColor,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: borderColor, width: 1),
+    final available = _updateState == _UpdateState.available;
+    final (label, color, icon, onPressed) = switch (_updateState) {
+      _UpdateState.idle => ('检查更新', scheme.primary, null, _checkUpdate),
+      _UpdateState.checking => (
+          '检查中…',
+          hintColor,
+          SizedBox.square(
+            dimension: 12,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.5,
+              color: hintColor,
+            ),
           ),
-          child: child,
+          null,
         ),
-      );
-    }
-
-    Widget row(List<Widget> children) =>
-        Row(mainAxisSize: MainAxisSize.min, children: children);
-
-    switch (_updateState) {
-      case _UpdateState.idle:
-        return pill(
-          borderColor: blue,
-          onTap: _checkUpdate,
-          child: AdaptiveSingleLineText(tr('检查更新'),
-              style: TextStyle(fontSize: 13, color: blue)),
-        );
-      case _UpdateState.checking:
-        return pill(
-          borderColor: hintColor,
-          child: row([
-            SizedBox(
-              width: 12,
-              height: 12,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.5,
-                color: hintColor,
-              ),
-            ),
-            const SizedBox(width: 6),
-            AdaptiveSingleLineText(
-              tr('检查中…'),
-              style: TextStyle(fontSize: 13, color: hintColor),
-            ),
-          ]),
-        );
-      case _UpdateState.upToDate:
-        return pill(
-          borderColor: hintColor,
-          child: row([
-            Icon(Icons.check_rounded, size: 14, color: hintColor),
-            const SizedBox(width: 4),
-            AdaptiveSingleLineText(
-              tr('无更新'),
-              style: TextStyle(fontSize: 13, color: hintColor),
-            ),
-          ]),
-        );
-      case _UpdateState.available:
-        return pill(
-          borderColor: blue,
-          fillColor: blue,
-          onTap: () {
-            if (_latestInfo == null) return;
+      _UpdateState.upToDate => (
+          '无更新',
+          hintColor,
+          const Icon(Icons.check_rounded, size: 14),
+          null,
+        ),
+      _UpdateState.available => (
+          '更新',
+          scheme.primary,
+          const Icon(Icons.system_update_rounded, size: 16),
+          () {
+            final info = _latestInfo;
+            if (info == null) return;
             AppPopup.dialog(
               context: context,
-              builder: (_) => UpdateDialog(info: _latestInfo!),
+              builder: (_) => UpdateDialog(info: info),
             );
           },
-          child: row([
-            const Icon(
-              Icons.system_update_rounded,
-              size: 14,
-              color: Colors.white,
-            ),
-            const SizedBox(width: 4),
-            AdaptiveSingleLineText(tr('更新'),
-                style: const TextStyle(fontSize: 13, color: Colors.white)),
-          ]),
-        );
-      case _UpdateState.failed:
-        return pill(
-          borderColor: red,
-          onTap: _checkUpdate,
-          child: AdaptiveSingleLineText(
-            tr('检查失败，重试'),
-            style: TextStyle(fontSize: 13, color: red),
-          ),
-        );
+        ),
+      _UpdateState.failed => ('检查失败，重试', red, null, _checkUpdate),
+    };
+    const textStyle = TextStyle(fontSize: 13, fontWeight: FontWeight.w500);
+    var width = AppControlLayout.touchTarget;
+    final painter = TextPainter(
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context));
+    for (final entry in const {
+      '检查更新': false,
+      '检查中…': true,
+      '无更新': true,
+      '更新': true,
+      '检查失败，重试': false
+    }.entries) {
+      painter.text = TextSpan(
+          text: tr(entry.key),
+          style: DefaultTextStyle.of(context).style.merge(textStyle));
+      painter.layout();
+      final needed = painter.width.ceilToDouble() +
+          2 * AppControlLayout.rowGap +
+          4 +
+          (entry.value ? AppControlLayout.compactIcon + 8 : 0);
+      if (needed > width) width = needed;
     }
+    painter.dispose();
+    return SizedBox(
+      width: width,
+      child: AppActionButton(
+        key: const ValueKey('about_update_button'),
+        variant:
+            available ? AppButtonVariant.primary : AppButtonVariant.secondary,
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(
+                horizontal: AppControlLayout.rowGap, vertical: 4),
+          ),
+          shape: const WidgetStatePropertyAll(StadiumBorder()),
+          side: WidgetStatePropertyAll(BorderSide(color: color)),
+          foregroundColor:
+              WidgetStatePropertyAll(available ? scheme.onPrimary : color),
+          textStyle: const WidgetStatePropertyAll(textStyle),
+        ),
+        icon: icon,
+        onPressed: onPressed,
+        child: AdaptiveSingleLineText(tr(label)),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final appLanguage = AppLocaleScope.watch(context).language;
-    final showChineseLicense = appLanguage == AppLanguage.simplifiedChinese;
+    final appLocale = AppLocaleScope.watch(context);
+    final showChineseLicense =
+        appLocale.language == AppLanguage.simplifiedChinese;
     final palette = AppPalette.of(context);
     final bgColor = palette.pageBackground;
     final cardBg = palette.surface;
@@ -354,8 +366,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     final dividerColor = palette.border;
     final iosGuide =
         showChineseLicense ? 'ios-selfsign.zh-CN.md' : 'ios-selfsign.en.md';
-    final featureGuide =
-        showChineseLicense ? '#readme' : '/blob/main/README.en.md';
+    final usageGuide =
+        showChineseLicense ? 'dashboard.zh-CN.md' : 'dashboard.en.md';
+
+    Widget linkCard(List<Widget> children, {Key? key}) => Material(
+          key: key,
+          color: cardBg,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: cardBorder, width: 0.5),
+          ),
+          child: Column(children: children),
+        );
 
     Widget externalLink({
       required IconData icon,
@@ -368,10 +391,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         _LinkRow(
           icon: icon,
           title: title,
-          subtitle: attribution ?? url.replaceFirst('https://', ''),
-          textColor: textColor,
-          hintColor: hintColor,
-          dividerColor: dividerColor,
+          subtitle: attribution ?? description,
           onTap: () => _openUrl(url, description),
           isLast: isLast,
         );
@@ -382,7 +402,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         backgroundColor: bgColor,
         elevation: 0,
         scrolledUnderElevation: 0,
-        leading: IconButton(
+        leading: AppIconButton(
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           icon: Icon(Icons.arrow_back_rounded, color: textColor),
           onPressed: () => Navigator.of(context).pop(),
         ),
@@ -407,21 +428,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           Center(
             child: Column(
               children: [
-                GestureDetector(
+                Container(
                   key: const ValueKey('about_app_icon'),
-                  onTap: _onAppIconTap,
-                  child: Container(
-                    width: 72,
-                    height: 72,
-                    decoration: BoxDecoration(
-                      color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Image.asset(
-                      'assets/app_icon.png',
-                      fit: BoxFit.cover,
-                    ),
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.asset(
+                    'assets/app_icon.png',
+                    fit: BoxFit.cover,
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -435,69 +453,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                 ),
                 const SizedBox(height: 4),
                 if (_metadataFailed)
-                  TextButton.icon(
+                  AppActionButton(
+                    variant: AppButtonVariant.text,
                     onPressed: _loadVersion,
                     icon: const Icon(Icons.refresh_rounded, size: 16),
-                    label: Text(tr('版本信息读取失败，重试')),
+                    child: Text(tr('版本信息读取失败，重试')),
                   )
                 else
                   Text(
                     _version.isEmpty
                         ? tr('读取中…')
-                        : '${tr('版本')} $_displayVersion',
+                        : '${tr('版本')} $_platform $_displayVersion',
                     key: const ValueKey('about_version'),
                     style: TextStyle(fontSize: 13, color: hintColor),
                   ),
-                const SizedBox(height: 8),
-                Text(
-                  '$_platform · ${isTestAppVersion(_version) ? tr('测试版') : tr('正式版')}',
-                  style: TextStyle(fontSize: 11, color: hintColor),
-                ),
                 const SizedBox(height: 12),
                 if (AppPlatform.supportsUpdateChecks) ...[
                   _buildUpdateButton(hintColor),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        tr('更新检测'),
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: textColor,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        width: 52,
-                        height: 34,
-                        child: _automaticCheckEnabled == null
-                            ? Center(
-                                child: SizedBox(
-                                  key: const ValueKey(
-                                    'about_automatic_update_loading',
-                                  ),
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: hintColor,
-                                  ),
-                                ),
-                              )
-                            : Switch(
-                                key: const ValueKey(
-                                  'about_automatic_update_switch',
-                                ),
-                                value: _automaticCheckEnabled!,
-                                onChanged: _changingAutomaticCheck
-                                    ? null
-                                    : _setAutomaticCheckEnabled,
-                              ),
-                      ),
-                    ],
-                  ),
                 ],
                 const SizedBox(height: 16),
                 Padding(
@@ -517,55 +489,114 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           ),
           const SizedBox(height: 28),
 
+          if (AppPlatform.supportsUpdateChecks) ...[
+            _SectionTitle('应用更新', textColor),
+            const SizedBox(height: 10),
+            linkCard([
+              ListTile(
+                titleTextStyle: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: textColor),
+                title: Text(tr('自动检查更新')),
+                trailing: SizedBox(
+                  width: 52,
+                  height: 34,
+                  child: _automaticCheckEnabled == null
+                      ? Center(
+                          child: SizedBox(
+                            key: const ValueKey(
+                              'about_automatic_update_loading',
+                            ),
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: hintColor,
+                            ),
+                          ),
+                        )
+                      : Switch(
+                          key: const ValueKey(
+                            'about_automatic_update_switch',
+                          ),
+                          value: _automaticCheckEnabled!,
+                          onChanged: _changingAutomaticCheck
+                              ? null
+                              : _setAutomaticCheckEnabled,
+                        ),
+                ),
+              ),
+              ListTile(
+                titleTextStyle: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: textColor),
+                title: Text(tr('更新版本')),
+                trailing: AppSelectionPicker(
+                  key: const ValueKey('about_update_channel'),
+                  tooltip: tr('更新版本'),
+                  compact: true,
+                  label: _channel == null ? tr('读取中…') : tr(_channel!.label),
+                  onTap: _changingChannel ? null : _selectChannel,
+                ),
+              ),
+            ]),
+            const SizedBox(height: 24),
+          ],
           _SectionTitle('使用与支持', textColor),
           const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Container(
-              decoration: BoxDecoration(
-                color: cardBg,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: cardBorder, width: 0.5),
-              ),
-              child: Column(
-                children: [
-                  externalLink(
-                    icon: Icons.menu_book_outlined,
-                    title: '功能介绍',
-                    description: '查看功能、兼容要求与上手指南',
-                    url: 'https://github.com/$_githubRepo$featureGuide',
-                  ),
-                  externalLink(
-                    icon: Icons.history_rounded,
-                    title: '更新日志',
-                    description: '查看各版本的改动与安装包',
-                    url: 'https://github.com/$_githubRepo/releases',
-                  ),
-                  if (AppPlatform.isIOS)
-                    externalLink(
-                      icon: Icons.install_mobile_rounded,
-                      title: 'iOS 安装与更新',
-                      description: '了解 IPA 下载、安装与续签',
-                      url:
-                          'https://github.com/$_githubRepo/blob/main/docs/$iosGuide',
-                    ),
-                  externalLink(
-                    icon: Icons.bug_report_outlined,
-                    title: '问题反馈',
-                    description: '查看已知问题或提交反馈',
-                    url: 'https://github.com/$_githubRepo/issues',
-                  ),
-                  externalLink(
-                    icon: Icons.code_rounded,
-                    title: '项目源码',
-                    description: '浏览代码与贡献指南',
-                    url: 'https://github.com/$_githubRepo',
-                    isLast: true,
-                  ),
-                ],
-              ),
+          linkCard([
+            externalLink(
+              icon: Icons.menu_book_outlined,
+              title: '使用指南',
+              description: '查看首次设置、设备管理和配置备份的操作指南',
+              url: 'https://github.com/$_githubRepo/blob/main/docs/$usageGuide',
             ),
-          ),
+            externalLink(
+              icon: Icons.history_rounded,
+              title: '更新日志',
+              description: '查看各版本的改动与安装包',
+              url: 'https://github.com/$_githubRepo/releases',
+            ),
+            if (AppPlatform.isIOS)
+              externalLink(
+                icon: Icons.install_mobile_rounded,
+                title: 'iOS 安装与更新',
+                description: '了解 IPA 下载、安装与续签',
+                url: 'https://github.com/$_githubRepo/blob/main/docs/$iosGuide',
+              ),
+            externalLink(
+              icon: Icons.bug_report_outlined,
+              title: '问题反馈',
+              description: '查看已知问题或提交反馈',
+              url: 'https://github.com/$_githubRepo/issues',
+            ),
+            externalLink(
+              icon: Icons.code_rounded,
+              title: '项目源码',
+              description: '浏览代码与贡献指南',
+              url: 'https://github.com/$_githubRepo',
+              isLast: true,
+            ),
+          ]),
+          const SizedBox(height: 24),
+
+          _SectionTitle('协议与声明', textColor),
+          const SizedBox(height: 10),
+          linkCard([
+            for (final document in AppLegalDocument.values)
+              _LinkRow(
+                icon: switch (document) {
+                  AppLegalDocument.terms => Icons.description_outlined,
+                  AppLegalDocument.disclaimer => Icons.info_outline_rounded,
+                  AppLegalDocument.privacy => Icons.privacy_tip_outlined,
+                },
+                title: document.title,
+                onTap: () => document.open(context, appLocale.locale),
+                isLast: document == AppLegalDocument.values.last,
+              ),
+          ], key: const ValueKey('about_legal_documents')),
           const SizedBox(height: 24),
 
           // Project license
@@ -585,6 +616,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
               ),
               child: ExpansionTile(
                 key: const ValueKey('about_mit_license'),
+                enableFeedback: false,
                 title: Text('MIT License',
                     style: TextStyle(fontSize: 13, color: textColor)),
                 shape: const Border(),
@@ -640,33 +672,21 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
           _SectionTitle('开源致谢', textColor),
           const SizedBox(height: 10),
-          Container(
-            decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: cardBorder, width: 0.5),
+          linkCard([
+            externalLink(
+              icon: Icons.dashboard_outlined,
+              title: 'Zashboard',
+              attribution: 'Zephyruso · MIT',
+              description: '查看内置 Web 面板的上游项目',
+              url: 'https://github.com/Zephyruso/zashboard',
             ),
-            child: Column(
-              children: [
-                externalLink(
-                  icon: Icons.dashboard_outlined,
-                  title: 'Zashboard',
-                  attribution: 'Zephyruso · MIT',
-                  description: '查看内置 Web 面板的上游项目',
-                  url: 'https://github.com/Zephyruso/zashboard',
-                ),
-                _LinkRow(
-                  icon: Icons.article_outlined,
-                  title: tr('第三方许可证'),
-                  textColor: textColor,
-                  hintColor: hintColor,
-                  dividerColor: dividerColor,
-                  onTap: _showLicenses,
-                  isLast: true,
-                ),
-              ],
+            _LinkRow(
+              icon: Icons.article_outlined,
+              title: '第三方许可证',
+              onTap: _showLicenses,
+              isLast: true,
             ),
-          ),
+          ]),
           const SizedBox(height: 28),
 
           Center(
@@ -696,89 +716,37 @@ class _SectionTitle extends StatelessWidget {
 }
 
 class _LinkRow extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String? subtitle;
-  final Color textColor;
-  final Color hintColor;
-  final Color dividerColor;
-  final VoidCallback onTap;
-  final bool isLast;
-
   const _LinkRow({
     required this.icon,
     required this.title,
     this.subtitle,
-    required this.textColor,
-    required this.hintColor,
-    required this.dividerColor,
     required this.onTap,
     required this.isLast,
   });
 
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback onTap;
+  final bool isLast;
+
   @override
-  Widget build(BuildContext context) {
-    AppLocaleScope.watch(context);
-    return Column(
-      children: [
-        InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Icon(
-                    icon,
-                    size: 17,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        tr(title),
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: textColor,
-                        ),
-                      ),
-                      if (subtitle case final details?) ...[
-                        const SizedBox(height: 1),
-                        Text(
-                          tr(details),
-                          style: TextStyle(fontSize: 11, color: hintColor),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_right_rounded, size: 18, color: hintColor),
-              ],
+  Widget build(BuildContext context) => Column(
+        children: [
+          AppNavigationRow(
+            icon: icon,
+            title: tr(title),
+            subtitle: subtitle == null ? null : tr(subtitle!),
+            onTap: onTap,
+          ),
+          if (!isLast)
+            Divider(
+              height: 0.5,
+              thickness: 0.5,
+              indent: AppControlLayout.inset,
+              endIndent: AppControlLayout.inset,
+              color: AppPalette.of(context).border,
             ),
-          ),
-        ),
-        if (!isLast)
-          Divider(
-            height: 0.5,
-            thickness: 0.5,
-            indent: 16,
-            endIndent: 16,
-            color: dividerColor,
-          ),
-      ],
-    );
-  }
+        ],
+      );
 }

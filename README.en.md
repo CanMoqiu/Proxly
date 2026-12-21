@@ -11,13 +11,13 @@
   [Downloads](https://github.com/CanMoqiu/proxly/releases) · [Documentation](docs/README.en.md) · [简体中文](README.md)
 </div>
 
-Proxly connects to your own OpenClash, Nikki, or compatible Clash/Mihomo API controller. It combines a native interface, bundled Zashboard, and SSH/SFTP for device management. It does not include a proxy core, provide nodes or subscriptions, or forward traffic.
+Proxly connects to your own OpenClash, Nikki, sing-box, PassWall, or compatible Clash/Mihomo API controller. It combines a native interface, bundled Zashboard, and SSH/SFTP for device management. It does not include a proxy core, provide nodes or subscriptions, or forward traffic.
 
 ## Getting started
 
 1. Choose a stable release or a release with **测试版** (test version) in its title. For iPhone and iPad, follow the [iOS installation guide](docs/ios-selfsign.en.md). [Releases](https://github.com/CanMoqiu/proxly/releases)
-2. Enter the controller address and secret. For configuration management, also enter the SSH password and port (default `22`).
-3. Select **Continue** to detect the proxy software. You can also choose **Proxy backend** manually in the connection form. Finish Preferences to open Home.
+2. Review and accept the legal documents on first launch. In **Preferences**, choose an appearance or import an existing Proxly configuration backup.
+3. In **Connection settings**, select [Demo](docs/dashboard.en.md#try-the-demo) to download an offline preview without a router. To connect a real device, enter its details. You can select **Test connection** before selecting **Finish setup** to save and open Home.
 
 Go to **Settings → Controller settings** to add or switch devices, or edit the active device’s connection and proxy backend. See the [user guide](docs/dashboard.en.md).
 
@@ -27,17 +27,18 @@ Go to **Settings → Controller settings** to add or switch devices, or edit the
 | --- | --- |
 | Home | Active device, runtime status, software and core versions, traffic, connection overview, and subscription usage. Reorder, hide, or restore cards |
 | Proxies and rules | Bundled Zashboard for proxy and group selection, rule inspection, and a standalone console |
-| Connections | Native list or web panel; web Connections uses cards on phones and tablets with automatically saved content customization |
+| Connections | Bundled Zashboard displays cards on phones and tablets and saves content customization automatically |
 | Quick settings | Adjust proxy mode, DNS, traffic handling, bypass, and other supported settings |
 | Configuration | Switch, edit, upload, rename, export, and delete supported YAML files |
-| Maintenance and updates | Restart proxy services, flush DNS caches, close connections, and update the app or dashboard. iOS can download update IPAs to Files |
+| App configuration backup | Import or export app preferences, the Home layout, and device profiles as JSON. Credentials stay on the device |
+| Maintenance and updates | Restart proxy services, close connections, clear app and DNS caches, and choose stable or test updates. iOS can download update IPAs to Files |
 | Interface | Simplified Chinese and English; system, light, and dark themes; portrait and landscape on tablets |
 
-OpenClash and Nikki have dedicated adapters. Other compatible controllers use Mihomo generic configuration, which provides controller API features without SSH configuration management or service restart. Unsupported features are hidden while saved Home preferences are retained. See [adapter support](docs/dashboard.en.md#adapter-support).
+OpenClash, Nikki, and generic Mihomo configurations use Zashboard. Generic Mihomo provides controller API features without SSH configuration management or service restart. You can select sing-box or PassWall manually. Both backends show only Home and Settings. See [adapter support](docs/dashboard.en.md#adapter-support).
 
 ## Requirements
 
-- **Android 7.0+**: ARM64 and x86_64 only. Use 26.8 on a 32-bit Android system.
+- **Android 7.0+**: Choose `arm64-v8a` for ARM64 phones and tablets or `x86_64` for x86_64 devices. If unsure, use the universal APK with no architecture suffix. Use 26.8 on a 32-bit Android system.
 - **iOS 18+**: iPhone and iPad.
 - **Controller**: enable `external-controller` and use a LAN IP or hostname reachable from your device. The default port is `9090`. If `secret` is configured, enter the same secret in the app.
 - **SSH/SFTP**: OpenClash and Nikki configuration management and service restart require SSH access as `root`. Reading and writing YAML files also requires SFTP.
@@ -46,7 +47,7 @@ Connection credentials and SSH host fingerprints use platform secure storage. Fi
 
 ## Documentation and participation
 
-- [User guide](docs/dashboard.en.md): connections, Home, software support, YAML management, and troubleshooting.
+- The [user guide](docs/dashboard.en.md) covers first-time setup, Home, backend support, backups, and troubleshooting.
 - [Zashboard](docs/bundled-zashboard.en.md): panel layout, settings import, and asset maintenance.
 - [Build guide](docs/mobile-builds.en.md): mobile packaging, Android signing, and package verification.
 - [Contributing](CONTRIBUTING.en.md): development environment, repository layout, and code and documentation conventions.

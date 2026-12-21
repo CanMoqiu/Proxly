@@ -171,11 +171,15 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
+          split=()
+          if [[ "$build_mode" == release ]]; then
+            split+=(--split-per-abi)
+          fi
           log=build-logs/android-build.txt
           retry_delays=(45 120)
           rate_limit_pattern="Could not (GET|HEAD) 'https://repo[.]maven[.]apache[.]org/maven2/[^']+'.*Received status code 429 from server"
           for attempt in 1 2 3; do
-            if flutter build apk "--$build_mode" --target-platform android-arm64,android-x64 2>&1 | tee "$log"; then
+            if flutter build apk "--$build_mode" --target-platform android-arm64,android-x64 "${split[@]}" 2>&1 | tee "$log"; then
               break
             else
               status=$?
@@ -197,15 +201,11 @@ jobs:
         env:
           ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
         run: |
+          export APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          export AAPT2="$(dirname "$APKSIGNER")/aapt2"
+          python3 scripts/package_android.py "$ANDROID_BUILD_TYPE"
           if [[ "$ANDROID_BUILD_TYPE" == unsigned ]]; then
-            mkdir -p dist/android
-            cp build/app/outputs/flutter-apk/app-release.apk dist/android/app-release-unsigned.apk
             cp build-logs/commit.txt dist/android/commit.txt
-            (cd dist/android && sha256sum app-release-unsigned.apk > app-release-unsigned.apk.sha256)
-          else
-            export APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-            export AAPT2="$(dirname "$APKSIGNER")/aapt2"
-            python3 scripts/package_android.py "$ANDROID_BUILD_TYPE"
           fi
       - name: 清理签名材料 / Remove signing material
         if: always()

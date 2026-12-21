@@ -20,6 +20,8 @@ class SshCommandResult {
     required this.exitCode,
     required this.exitSignal,
   });
+
+  bool get confirmed => exitCode == 0 && exitSignal == null;
 }
 
 class SshCommandException implements Exception {
@@ -68,6 +70,10 @@ class SshService {
     final store = ConnectionSettingsStore.instance;
     final generation = expectedGeneration ?? store.deviceGeneration;
     store.requireDeviceGeneration(generation);
+    if (store.isDemo &&
+        (deviceId == null || deviceId == store.activeDevice?.id)) {
+      throw StateError('Offline device');
+    }
     final trustDeviceId = deviceId ?? store.activeDevice?.id;
     final socket = await SSHSocket.connect(
       host,
@@ -184,6 +190,7 @@ class SshService {
     String username = 'root',
     int port = 22,
     bool stderr = false,
+    bool requireSuccess = false,
     Duration? operationTimeout,
     String? deviceId,
     int? expectedGeneration,
@@ -198,6 +205,9 @@ class SshService {
       deviceId: deviceId,
       expectedGeneration: expectedGeneration,
     );
+    if (requireSuccess && !result.confirmed) {
+      throw StateError('Unconfirmed SSH operation');
+    }
     return stderr ? result.stdout + result.stderr : result.stdout;
   }
 }

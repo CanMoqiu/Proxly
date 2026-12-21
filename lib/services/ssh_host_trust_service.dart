@@ -1,3 +1,4 @@
+import '../widgets/app_buttons.dart';
 import '../widgets/app_popup.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -157,11 +158,12 @@ class SshHostTrustService extends ChangeNotifier {
           ),
         ),
         actions: [
-          TextButton(
+          AppActionButton(
+            variant: AppButtonVariant.text,
             onPressed: () => AppPopup.close(dialogContext, false),
             child: Text(tr('取消')),
           ),
-          FilledButton(
+          AppActionButton(
             onPressed: () => AppPopup.close(dialogContext, true),
             child: Text(tr(changed ? '信任新指纹并继续' : '信任并继续')),
           ),

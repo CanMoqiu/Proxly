@@ -554,7 +554,7 @@ void main() {
         find.text(
             'Proxy connections will briefly disconnect during the restart.'),
         findsOneWidget);
-    expect(find.text('The OpenClash runtime log will be cleared first.'),
+    expect(find.text('The proxy runtime log will be cleared first.'),
         findsOneWidget);
     expect(find.text('Router SSH password'), findsOneWidget);
     expect(
@@ -586,7 +586,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Clear DNS cache?'), findsOneWidget);
     expect(
-      find.text('This clears the Clash core DNS cache. Continue?'),
+      find.text('This clears the DNS cache. Continue?'),
       findsOneWidget,
     );
     await tester.tap(find.text('Cancel'));

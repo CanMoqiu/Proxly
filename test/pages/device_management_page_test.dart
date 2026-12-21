@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:proxly/features/demo/demo_loader.dart';
+import 'package:proxly/pages/setup_wizard_page.dart';
 import 'package:proxly/l10n/app_locale.dart';
 import 'package:proxly/pages/device_management_page.dart';
 import 'package:proxly/pages/settings_page.dart';
@@ -13,6 +17,78 @@ import 'package:proxly/widgets/app_popup.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets(
+      'sole demo explains the setup return and cancellation keeps the device',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'app_language': 'en',
+      'connection_profiles_v1': jsonEncode({
+        'activeId': DemoLoader.id,
+        'devices': [
+          {
+            'id': DemoLoader.id,
+            'name': 'Demo',
+            'host': '127.0.0.1',
+            'sshPort': 22,
+            'credentials': '',
+            'routerTool': 'openClash',
+            'core': 'mihomo'
+          }
+        ]
+      }),
+    });
+    await AppLocaleController.instance.load();
+    final store = ConnectionSettingsStore.instance;
+    await store.initializeProfiles();
+    await tester.pumpWidget(AppLocaleScope(
+        controller: AppLocaleController.instance,
+        child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const Scaffold(body: DeviceManagementSheet()))));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListTile), const Offset(-150, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Delete and return to setup'), findsOneWidget);
+    expect(find.textContaining('keeps your preferences'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(store.isDemo, isTrue);
+    expect(find.text('Add device'), findsOneWidget);
+
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final directory = await tester
+        .runAsync(() => Directory('build').createTemp('demo-uninstall-'));
+    final file = File('${directory!.path}/openclash.proxlydemo');
+    messenger.setMockMethodCallHandler(paths, (_) async => directory.path);
+    addTearDown(() async {
+      messenger.setMockMethodCallHandler(paths, null);
+      await directory.delete(recursive: true);
+    });
+    await tester.runAsync(() => file.writeAsString('test package'));
+    await tester.drag(find.byType(ListTile), const Offset(-150, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete').hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete and return to setup'));
+    await tester.pumpAndSettle();
+    for (var i = 0;
+        i < 50 && find.byType(SetupWizardPage).evaluate().isEmpty;
+        i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pumpAndSettle();
+    }
+    expect(find.byType(SetupWizardPage), findsOneWidget);
+    expect(store.activeDevice, isNull);
+    expect(file.existsSync(), isFalse);
+    expect((await SharedPreferences.getInstance()).getString('app_language'),
+        'en');
+  });
+
   testWidgets('controller picker switches directly and confirms only deletions',
       (
     tester,
@@ -68,7 +144,9 @@ void main() {
       findsNWidgets(6),
     );
     final switchButton = find.byKey(const ValueKey('settings_switch_device'));
-    final switchControl = tester.widget<TextButton>(switchButton);
+    final switchMaterial =
+        find.descendant(of: switchButton, matching: find.byType(TextButton));
+    final switchControl = tester.widget<TextButton>(switchMaterial);
     expect(switchControl.style!.splashFactory, NoSplash.splashFactory);
     expect(switchControl.style!.overlayColor!.resolve({WidgetState.pressed}),
         Colors.transparent);
@@ -89,7 +167,7 @@ void main() {
         find.descendant(of: switchButton, matching: find.text('Switch')),
         findsOneWidget,
       );
-      expect(tester.widget<TextButton>(switchButton).onPressed, isNull);
+      expect(tester.widget<TextButton>(switchMaterial).onPressed, isNull);
       expect(
         find.descendant(of: picker, matching: find.text('Add device')),
         findsOneWidget,
@@ -110,6 +188,14 @@ void main() {
     expect(store.activeDevice?.id, first.id);
 
     await openPicker();
+    expect(tester.getCenter(find.text('Demo')).dx,
+        lessThan(tester.getCenter(find.text('Add device')).dx));
+    await tester.tap(find.text('Demo'));
+    await tester.pumpAndSettle();
+    expect(find.text('OpenClash · 12.15 KiB'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(store.activeDevice?.id, first.id);
     await tester.tap(find.text('Add device'));
     await tester.pumpAndSettle();
     final editor = find.byType(DeviceEditorPage);
@@ -121,7 +207,8 @@ void main() {
     final address = field('controller_address_field');
     final port = field('controller_port_field');
     final sshPort = field('ssh_port_field');
-    String value(Finder field) => tester.widget<TextField>(field).controller!.text;
+    String value(Finder field) =>
+        tester.widget<TextField>(field).controller!.text;
     expect(value(address), isEmpty);
     expect(value(port), isEmpty);
     expect(value(sshPort), isEmpty);
@@ -208,7 +295,7 @@ void main() {
     expect(current.name, 'Office');
     expect(current.host, 'router.local:9095');
     expect(current.sshPort, 2222);
-    expect(find.text('Switched to Office'), findsOneWidget);
+    expect(find.text('Switched to Office'), findsNothing);
     final controllerName = find.descendant(
       of: card,
       matching: find.byKey(const ValueKey('controller_name_field')),

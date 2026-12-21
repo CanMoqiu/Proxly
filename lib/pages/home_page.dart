@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../app_route_observer.dart';
+import '../features/passwall/passwall_panel.dart';
 import '../l10n/app_locale.dart';
 import '../services/dashboard_layout_store.dart';
 import '../services/connection_settings_store.dart';
@@ -23,6 +24,7 @@ class HomePage extends StatefulWidget {
   final bool showConsoleButton;
   final bool active;
   final bool autoLoad;
+  final RouterTool routerTool;
   final OpenClashRestartCoordinator? restartCoordinator;
   final RouterDetectionSession? detectionSession;
   const HomePage(
@@ -30,6 +32,7 @@ class HomePage extends StatefulWidget {
       this.showConsoleButton = false,
       this.active = true,
       this.autoLoad = true,
+      this.routerTool = RouterTool.generic,
       this.restartCoordinator,
       this.detectionSession});
 
@@ -89,6 +92,7 @@ class _HomePageState extends State<HomePage>
           context: context,
           builder: (_) => AppOptionsSheet<RouterTool>(
                 title: tr('选择代理软件'),
+                sortByLabel: true,
                 description: tr('未能自动识别代理软件，请选择当前使用的软件。'),
                 options: [
                   for (final tool in RouterTool.values)
@@ -126,7 +130,12 @@ class _HomePageState extends State<HomePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+    final foreground = state == AppLifecycleState.resumed;
+    if (_foreground != foreground && widget.routerTool == RouterTool.passWall) {
+      setState(() => _foreground = foreground);
+    } else {
+      _foreground = foreground;
+    }
     if (_foreground) _scheduleToolSelection();
   }
 
@@ -145,6 +154,7 @@ class _HomePageState extends State<HomePage>
   void didUpdateWidget(covariant HomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.active && !widget.active) _editing = false;
+    if (!oldWidget.active && widget.active) unawaited(_loadLayout());
     if (oldWidget.detectionSession != widget.detectionSession) {
       (oldWidget.detectionSession ?? RouterDetectionSession.instance)
           .removeListener(_scheduleToolSelection);
@@ -211,6 +221,7 @@ class _HomePageState extends State<HomePage>
   }
 
   Future<void> _openConsole() async {
+    if (!widget.routerTool.supportsWebPanels) return;
     await WebPanelSync.instance.save();
     if (!mounted) return;
     await Navigator.push(
@@ -224,6 +235,22 @@ class _HomePageState extends State<HomePage>
     AppLocaleScope.watch(context);
     final palette = AppPalette.of(context);
     final active = widget.active && _routeVisible && widget.autoLoad;
+    if (widget.routerTool == RouterTool.passWall) {
+      return Scaffold(
+        backgroundColor: palette.pageBackground,
+        appBar: HomeAppBar(
+          showConsoleButton: false,
+          backgroundColor: palette.pageBackground,
+          foregroundColor: palette.textPrimary,
+          dividerColor: palette.border,
+          onConsolePressed: _openConsole,
+        ),
+        body: PassWallPanel(
+          active: active && _foreground,
+          generation: ConnectionSettingsStore.instance.deviceGeneration,
+        ),
+      );
+    }
     return ListenableBuilder(
         listenable: _layout,
         builder: (context, _) => DashboardStatus(
@@ -233,6 +260,7 @@ class _HomePageState extends State<HomePage>
                     DashboardCardId.traffic,
                     DashboardCardId.overview
                   ].any(_layout.isVisible),
+              includeProviderTraffic: widget.routerTool.supportsProviderTraffic,
               restartCoordinator: widget.restartCoordinator,
               builder: (context, status) => DashboardControls(
                 active: active,
@@ -245,7 +273,8 @@ class _HomePageState extends State<HomePage>
                 builder: (context, controls) => Scaffold(
                   backgroundColor: palette.pageBackground,
                   appBar: HomeAppBar(
-                      showConsoleButton: widget.showConsoleButton,
+                      showConsoleButton: widget.showConsoleButton &&
+                          widget.routerTool.supportsWebPanels,
                       backgroundColor: palette.pageBackground,
                       foregroundColor: palette.textPrimary,
                       dividerColor: palette.border,
@@ -255,6 +284,8 @@ class _HomePageState extends State<HomePage>
                           : null),
                   body: DashboardCardList(
                       unavailable: {
+                        if (!widget.routerTool.supportsProviderTraffic)
+                          DashboardCardId.traffic,
                         if (!controls.supportsYaml) DashboardCardId.currentYaml,
                         if (!controls.supportsQuickSettings)
                           DashboardCardId.quickSettings

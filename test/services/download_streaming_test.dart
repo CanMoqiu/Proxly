@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:proxly/features/storage_management/storage_usage.dart';
 import 'package:proxly/services/update_service.dart';
 import 'package:proxly/services/web_panel_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -64,6 +65,28 @@ void main() {
   final apkBytes = Uint8List(1024 * 1024 + 1)
     ..setRange(0, 4, [0x50, 0x4b, 0x03, 0x04]);
 
+  test('cache estimate includes panel staging and excludes the installer',
+      () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final cache = Directory('${directory.path}/cache');
+    await cache.create();
+    messenger.setMockMethodCallHandler(
+        pathChannel,
+        (call) async => call.method == 'getTemporaryDirectory'
+            ? cache.path
+            : directory.path);
+    final archive = File('${directory.path}/zashboard/download.zip');
+    await archive.parent.create();
+    await archive.writeAsString('data');
+    await File('${cache.path}/proxly_update.apk').writeAsString('cache');
+    await File('${cache.path}/web-cache').writeAsString('web');
+    expect(await CacheUsage.read(), 4);
+    await WebPanelService.cleanupTemporaryFiles();
+    expect(await CacheUsage.read(), 0);
+    expect(await File('${cache.path}/web-cache').exists(), isTrue);
+  });
+
   test('APK streams to disk, verifies its digest and reuses the cache',
       () async {
     var requests = 0;
@@ -80,6 +103,7 @@ void main() {
     final file = await updates.downloadApk(
         url, 'v26.8.3', digest, progress.add, cancelled);
     expect(await file.readAsBytes(), orderedEquals(apkBytes));
+    expect(await updates.cachedApkBytes(), apkBytes.length);
     expect(progress.last, 1);
     expect(await updates.downloadApk(url, 'v26.8.3', digest, (_) {}, cancelled),
         isA<File>());
@@ -217,9 +241,35 @@ void main() {
         throwsA(allOf(isException, isNot(isA<TimeoutException>()))));
     await ready.future.timeout(const Duration(seconds: 2));
     expect(await documents.exists(), isFalse);
+    final activeStages = await directory.list().toList();
+    expect(activeStages, hasLength(1));
+    await updates.cleanupIpaTemporaryFiles();
+    expect(await activeStages.single.exists(), isTrue);
     cancelled.value = true;
     await failure;
     expect(await directory.list().toList(), isEmpty);
+  });
+
+  test('IPA cleanup removes abandoned stages and keeps saved installers',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final saved = File('${documents.path}/Downloads/Proxly-iOS-26.13.1.ipa');
+    await saved.parent.create(recursive: true);
+    await saved.writeAsBytes(ipaBytes);
+    final partial =
+        File('${directory.path}/proxly-ipa-abandoned/Proxly-iOS-26.13.2.ipa');
+    await partial.parent.create();
+    await partial.writeAsString('part');
+    final other = File('${directory.path}/proxly-ipa-other/notes.txt');
+    await other.parent.create();
+    await other.writeAsString('keep');
+
+    expect(await updates.abandonedIpaBytes(), 4);
+    await updates.cleanupIpaTemporaryFiles();
+    expect(await updates.abandonedIpaBytes(), 0);
+    expect(await partial.parent.exists(), isFalse);
+    expect(await other.readAsString(), 'keep');
+    expect(await saved.readAsBytes(), ipaBytes);
   });
 
   Future<void> installPanel(Stream<List<int>> stream, String digest,
@@ -326,7 +376,9 @@ void main() {
     final yaml = await File('${base.path}/keep.yaml').writeAsString('keep');
     final zip =
         await File('${base.path}/download.zip').writeAsString('partial');
+    expect(await WebPanelService.temporaryFilesSize(), 14);
     await WebPanelService.cleanupTemporaryFiles();
+    expect(await WebPanelService.temporaryFilesSize(), 0);
     expect(await stage.exists(), isFalse);
     expect(await zip.exists(), isFalse);
     expect(await keep.exists(), isTrue);

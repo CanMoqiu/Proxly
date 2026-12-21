@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxly/l10n/app_locale.dart';
@@ -10,6 +11,7 @@ import 'package:proxly/services/connection_feedback.dart';
 import 'package:proxly/theme/app_theme.dart';
 import 'package:proxly/widgets/dashboard/clash_status_card.dart';
 import 'package:proxly/widgets/dashboard/home_app_bar.dart';
+import 'package:proxly/widgets/dashboard/operation_button.dart';
 import 'package:proxly/widgets/dashboard/clash_traffic_card.dart';
 import 'package:proxly/services/clash_service.dart';
 import 'package:proxly/services/connection_settings_store.dart';
@@ -18,6 +20,49 @@ import 'package:proxly/widgets/adaptive_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('console taps and warning buttons stay silent on Android',
+      (tester) async {
+    final sounds = <Object?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemSound.play') sounds.add(call.arguments);
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    var consoles = 0;
+    var restarts = 0;
+    await tester.pumpWidget(AppLocaleScope(
+      controller: AppLocaleController.instance,
+      child: MaterialApp(
+        home: Scaffold(
+          appBar: AppBar(actions: [
+            SizedBox(
+              width: 52,
+              child: DashboardConsoleButton(
+                color: Colors.black,
+                onTap: () => consoles++,
+              ),
+            ),
+          ]),
+          body: DashboardOperationButton(
+            label: 'Restart',
+            icon: Icons.restart_alt_rounded,
+            warning: true,
+            enabled: true,
+            onTap: () => restarts++,
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.byType(DashboardConsoleButton));
+    expect(consoles, 1);
+    expect(sounds, isEmpty);
+    await tester.tap(find.text('Restart'));
+    expect(restarts, 1);
+    expect(sounds, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   Future<void> pumpHeader(
     WidgetTester tester, {
     required bool showConsoleButton,

@@ -4,19 +4,27 @@
 
 ## Connection setup
 
-On first launch, enter the controller address and secret. Use a LAN IP, `.local` or `.lan` domain, or LAN hostname. The default controller port is `9090`. A blank device name uses the controller address and port. Enter the same `secret` as on the controller. Select **Test connection** to check API access.
+1. On the welcome page, review and accept the Terms of Use, Disclaimer, and Privacy Policy, then select **Get started**. After setup, you can revisit them under **Settings → About Proxly → Legal documents**.
+2. In **Preferences**, choose an appearance. If you have a Proxly JSON backup, select **Import app configuration**. [See backup and restore](#backup-and-restore)
+3. In **Connection settings**, enter the device details required by the selected backend. You can select **Test connection** before selecting **Finish setup** to save.
+
+Use a LAN IP, `.local` or `.lan` domain, or LAN hostname. The default controller port is `9090`. A blank device name uses the controller address and port. Enter the same `secret` as on the controller. Select **Test connection** to check API access.
 
 For OpenClash or Nikki configuration management, quick settings, and restart, also enter the SSH password. The account is `root`; the default port is `22` and can be changed. Verify the host fingerprint shown on the first SSH connection before accepting it.
 
-Select **Continue** to detect the proxy software and core. You can choose **Proxy backend** manually in the connection form or save the device and connect later. When detection is inconclusive, the app keeps any confirmed backend. New devices can use Mihomo generic configuration.
+Select **Finish setup** to detect the proxy software and core. You can choose **Proxy backend** manually in the connection form or save the device and connect later. When detection is inconclusive, the app keeps any confirmed backend. New devices can use Mihomo generic configuration.
 
 A backend you select and save in Settings takes priority. Automatic detection resumes on cold launch or after at least five minutes in the background. Brief interruptions preserve the manual selection. A confirmation prompt appears only on Home when the controller is reachable.
+
+Backends share the address, ports, and credentials for a given device. Changing backends keeps those entries. The device stores fields its current backend does not use. Fields with no saved value start empty.
 
 ### Managing multiple devices
 
 Open **Settings → Controller settings → Switch** to see the device list. Select a device to switch immediately, or use **Add device** to save a separate address, credentials, and backend. To edit an existing device, switch to it first, then edit and save the controller card. Swipe left on an inactive device to delete it after confirmation. Wait for any active remote operation to finish before switching.
 
-An orange outline marks an unsaved field. Leaving an empty controller address or port field fills in `192.168.1.1` or `9090`, respectively. Leaving the Settings tab restores the saved form values.
+Fields start empty during first-time setup and when adding a device. If you focus an empty address or port field and leave it blank, the address fills with `192.168.1.1`, the controller port uses the port included in the address or defaults to `9090`, and the SSH port fills with `22`.
+
+In **Controller settings**, the address and controller port also fill with defaults when focus leaves an empty field. An orange outline marks unsaved changes. Leaving the Settings tab restores the saved form values.
 
 ## Home
 
@@ -30,20 +38,36 @@ Use **Clear Fake IP cache** under **Runtime actions** if stale mappings affect d
 
 ## App updates
 
-- In **Settings → About Proxly**, check for updates or turn off automatic update checks. Automatic checks run at startup at most once every 24 hours. **Skip this version** applies to both automatic and manual checks.
-- On Android, the update dialog downloads the APK and opens the installer. On iOS, the update dialog downloads the IPA to Files. For its location and installation steps, see the [iOS installation guide](ios-selfsign.en.md#updates-and-renewal).
+- In **Settings → About Proxly → Update version**, choose Release (default) or Test build. Proxly remembers your selection and checks immediately. Release offers stable releases only. Test build also includes test releases. Switching never downgrades the app. Check intervals and skipped versions are tracked separately for each channel.
+- In **Settings → About Proxly**, check for updates or turn off automatic update checks. When enabled, checks run on cold launch and on return after at least five minutes in the background. A successful check suppresses automatic checks for 24 hours. A failed check can retry on the next trigger after five minutes. **Skip this version** stops automatic reminders for that version. You can still check manually and install it.
+- Android prefers the APK for the running architecture and falls back to the universal APK for the same version before opening the installer. For manual downloads, choose one APK. On iOS, the update dialog downloads the IPA to Files. For its location and installation steps, see the [iOS installation guide](ios-selfsign.en.md#updates-and-renewal).
 
-## Optional settings
+## Backup and restore
 
-Advanced options hides **Connections tab content** and **Show floating theme button** by default. Tap the app icon on About five times to show these options. Tap it five more times to hide them. Saved preferences remain active.
+| Scenario | Where to go and what happens |
+| --- | --- |
+| Export a backup | Select **Export app configuration** under **Settings → Advanced options** to save app preferences, the Home layout, and device profiles as `Proxly-Configuration.json` |
+| Restore to an app already set up | Select **Import app configuration** on the same card. After confirmation, Proxly applies the saved preferences and adds missing devices while retaining existing device credentials |
+| Restore during first-time setup | Import under **Preferences**. Setup fills in the first device from the backup. Enter its credentials and select **Finish setup** to save |
 
-While these options are visible, restarting OpenClash manually from **Runtime actions** clears its runtime log first. The confirmation dialog shows this behavior. If clearing the log fails, the service keeps running.
+Backups exclude controller secrets, SSH passwords, and SSH trust records. After importing, enter the credentials and verify the host fingerprint as needed for each device. Manage panel preferences through [Zashboard's import controls](bundled-zashboard.en.md#importing-settings).
+
+## Advanced options
+
+**Show floating theme button** is visible in Advanced options. Its switch controls whether the button appears. The five-tap gesture on the About icon is temporarily disabled.
+
+With **Clear proxy logs before restart** enabled, a manual restart from **Runtime actions** clears the same logs as the LuCI buttons for OpenClash (runtime), Nikki (app and core), or PassWall (main log). Cleanup failure cancels the restart. The setting skips sing-box and generic profiles and excludes system logs, debug logs, and caches.
+
+## Clear cache
+
+The **Clear cache** row under **Settings → Advanced options** counts abandoned dashboard updates and iOS download staging files. The estimate excludes WebView cache sizes. Tap **Clear** to remove dashboard web cache and abandoned update files. The estimate refreshes after cleanup. Device settings, dashboard preferences, and complete installers are kept.
 
 ## Adapter support
 
 | Feature | OpenClash | Nikki | Mihomo generic configuration |
 | --- | --- | --- | --- |
-| Status, traffic, proxies, rules, connection operations | Supported | Supported | Subject to controller API support |
+| Home status, traffic, and runtime overview | Supported | Supported | Subject to controller API support |
+| Proxies, rules, and connections | Zashboard | Zashboard | Zashboard |
 | Proxy mode | Supported | Supported | Supported |
 | DNS mode, traffic handling, bypass, sniffing, DNS respect-rules | Supported | Supported with the limits below | No dedicated settings |
 | Streaming auto-selection | When supported by the device | Unsupported | Unsupported |
@@ -51,9 +75,18 @@ While these options are visible, restarting OpenClash manually from **Runtime ac
 
 Software without a dedicated adapter uses Mihomo generic configuration. Software and core are displayed separately; a Mihomo core does not imply OpenClash management.
 
+### sing-box
+
+Enable [`experimental.clash_api`](https://sing-box.sagernet.org/en/docs/configuration/experimental/clash-api/) in the sing-box JSON configuration. Use a listen address that Proxly can reach and set an API secret. Selecting sing-box shows only Home and Settings. Home displays runtime information and can close connections and clear DNS and Fake IP caches on versions with the corresponding API endpoints. Restart requires root SSH access and the enabled standalone OpenWrt service `/etc/init.d/sing-box`. Restart requires a single standalone instance owning the controller port. Proxly checks for a new process and a healthy API afterward. Manage JSON on the host.
+
+### PassWall
+
+Select [PassWall](https://github.com/Openwrt-Passwall/openwrt-passwall) and connect using the router address and SSH credentials. The bottom bar shows only Home and Settings. Verify the host fingerprint on first connection. Home shows whether PassWall is enabled and running, displays the configured default node, and can start, stop or restart an enabled service. Proxly checks the default proxy process after each action. Stop affects the entire service without changing boot settings. Use LuCI when the service is disabled, only ACL rules are configured, or process status is unclear. Use LuCI to edit nodes, subscriptions, and access control.
+
 ### Nikki
 
 - TCP/UDP handling uses combinations of Redirect, TPROXY, and TUN as presets.
+- The Proxy and Connections tabs use Zashboard. The Current configuration and Quick settings cards and the restart action on Home use Nikki's OpenWrt configuration and service.
 - Mainland bypass enables mainland IPv4 and IPv6 bypass together; Off disables both. If their current values differ, either choice sets them to the same value.
 - Core-only mode hides quick settings. With mixin-file overrides, only area bypass remains available.
 - Local profiles use `/etc/nikki/profiles`. Subscription caches under `/etc/nikki/subscriptions` are read-only; upload and activate a local profile to modify the content. The generated `/etc/nikki/run/config.yaml` is not an editing target.
@@ -68,7 +101,7 @@ Edit configuration opens the editor. The filename at the top selects a document 
 
 | Operation | Notes |
 | --- | --- |
-| Save | Writes the current file; on exit, changes to the active configuration can be followed by a service restart |
+| Save | A checkmark appears for three seconds after a successful write. On exit, you can restart the service if the active file changed. |
 | Upload | Overwriting requires confirmation; uploading another file does not activate it |
 | Export | Includes unsaved edits without writing to the router |
 | Rename | Preserves edits; switch away before renaming an active subscription file |
@@ -96,3 +129,11 @@ Home refreshes while visible in the foreground. Runtime data updates about every
 | Operation result unconfirmed | Check the router's actual state and refresh before retrying to avoid duplicate operations |
 
 See the [Zashboard guide](bundled-zashboard.en.md) for layout, imports, and updates.
+
+## Try the demo
+
+Select **Demo** next to the **Connection settings** title during setup. If you already have a device, open **Settings → Controller settings → Switch** and select **Demo** to the left of **Add device**. Review the size and confirm the download. Proxly activates the demo automatically.
+
+- **Explore offline.** The core version on Home reads `Demo`. Home, Proxies, and Connections share a five-minute loop of OpenClash data. Node changes, restarts, and YAML edits affect only the current demo session. App preferences persist locally.
+- **Connect a real device.** Select **Add device**, save the details, then select the new device. You stay in Settings. You can keep the demo alongside other devices. App backups exclude it.
+- **Remove the package.** Switch to another device, swipe left on Demo, and confirm deletion. If Demo is your only device, cancel and add a device first or select **Delete and return to setup**. You can then import a backup or connect a device. Your app preferences are preserved.

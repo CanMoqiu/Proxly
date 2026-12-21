@@ -12,6 +12,12 @@ const fileA = ClashConfigFile(path: '/etc/openclash/config/a.yaml');
 const fileB = ClashConfigFile(path: '/etc/openclash/config/b.yaml');
 
 void main() {
+  const missingSftp = SftpSupportIssue(
+      target: SftpTarget('192.168.1.1', 22, 'root'),
+      openWrt: true,
+      installed: false,
+      root: true,
+      manager: SftpPackageManager.opkg);
   Future<void> pumpEditor(
     WidgetTester tester, {
     required Future<String> Function(String) read,
@@ -40,6 +46,7 @@ void main() {
                                   readFile: read,
                                   writeFile: write,
                                   installSftp: installSftp,
+                                  verifySftp: (_) async => throw missingSftp,
                                   fileActions: actions,
                                   listFiles: listFiles ??
                                       () async => [fileA, fileB]))),
@@ -57,12 +64,23 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  const missingSftp = SftpSupportIssue(
-      target: SftpTarget('192.168.1.1', 22, 'root'),
-      openWrt: true,
-      installed: false,
-      root: true,
-      manager: SftpPackageManager.opkg);
+  testWidgets('incomplete SFTP diagnostics cannot authorize installation',
+      (tester) async {
+    const unsupported = SftpSupportIssue(
+        target: SftpTarget('192.168.1.1', 22, 'root'),
+        openWrt: true,
+        installed: false,
+        root: true,
+        manager: null);
+    await pumpEditor(tester,
+        read: (_) async => throw unsupported,
+        write: (_, __) async {},
+        installSftp: (_) async => fail('unexpected install'));
+    expect(find.text('安装 SFTP 组件'), findsNothing);
+    expect(find.text('确认安装'), findsNothing);
+    expect(find.text('重新检测'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
       'SFTP installation requires confirmation and reloads an unread file',
@@ -79,19 +97,21 @@ void main() {
           installs++;
           installed = true;
         });
+    expect(find.text('缺少 SFTP 组件'), findsOneWidget);
     expect(find.text(missingSftp.message), findsOneWidget);
     expect(installs, 0);
     await tester.tap(find.text('安装 SFTP 组件'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
     expect(find.text('root@192.168.1.1:22'), findsOneWidget);
+    expect(find.text(missingSftp.installCommand!), findsOneWidget);
     expect(installs, 0);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(installs, 0);
+    await tester.tap(find.text('重新检测'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('安装 SFTP 组件'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('确认安装'));
     await tester.pumpAndSettle();
     expect(installs, 1);
@@ -118,8 +138,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('yaml_editor_save')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('安装 SFTP 组件'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('确认安装'));
     await tester.pumpAndSettle();
     expect(controller.text, 'mode: global');
@@ -134,8 +153,7 @@ void main() {
         write: (_, __) async {},
         installSftp: (_) async => throw StateError('Install failed'));
     await tester.tap(find.text('安装 SFTP 组件'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('确认安装'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Install failed'), findsOneWidget);
@@ -163,14 +181,14 @@ void main() {
     controller.text = 'mode: global';
     await tester.pump();
     await chooseB(tester);
-    expect(find.text('保存修改？'), findsOneWidget);
+    expect(find.text('保存对配置的修改？'), findsOneWidget);
     await tester.tap(find.text('继续编辑'));
     await tester.pumpAndSettle();
     expect(controller.text, 'mode: global');
     expect(writes, isEmpty);
     expect(find.text('a.yaml'), findsOneWidget);
     await chooseB(tester);
-    await tester.tap(find.text('保存并继续'));
+    await tester.tap(find.text('保存并切换'));
     await tester.pumpAndSettle();
     expect(writes, {fileA.path: 'mode: global'});
     expect(find.text('b.yaml'), findsOneWidget);
@@ -195,7 +213,7 @@ void main() {
     controller.text = 'mode: global';
     await tester.pump();
     await chooseB(tester);
-    await tester.tap(find.text('保存并继续'));
+    await tester.tap(find.text('保存并切换'));
     await tester.pumpAndSettle();
     expect(find.text('a.yaml'), findsOneWidget);
     expect(controller.text, 'mode: global');
@@ -242,6 +260,8 @@ void main() {
     Future<void> action(String label) async {
       await tester.tap(find.byKey(const ValueKey('yaml_editor_file_actions')));
       await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.upload_file_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.ios_share_rounded), findsOneWidget);
       await tester.tap(find.text(label));
       await tester.pumpAndSettle();
     }

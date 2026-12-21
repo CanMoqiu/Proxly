@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,72 @@ import 'package:proxly/theme/app_theme.dart';
 import 'package:proxly/widgets/app_bottom_navigation_bar.dart';
 
 void main() {
+  testWidgets('ripples fade with distance and time across navigation items',
+      (tester) async {
+    final key = GlobalKey();
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light(),
+      home: Scaffold(
+          bottomNavigationBar: RepaintBoundary(
+              key: key,
+              child: AppBottomNavigationBar(currentIndex: 0, onTap: (_) {}))),
+    ));
+    final boundary =
+        key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    Future<List<int>> sample() async {
+      final image = boundary.toImageSync();
+      final bytes = await tester
+          .runAsync(() => image.toByteData(format: ui.ImageByteFormat.rawRgba));
+      final red = [
+        for (final x in [40, 240, 440])
+          bytes!.getUint8((image.width * 5 + x) * 4)
+      ];
+      image.dispose();
+      return red;
+    }
+
+    final idle = await sample();
+    await tester.tapAt(boundary.localToGlobal(const Offset(40, 5)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    final peak = await sample();
+    expect(peak[0], lessThan(peak[1]));
+    expect(peak[1], lessThan(peak[2]));
+    expect(peak[2], lessThan(idle[2]));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect((await sample()).first, greaterThan(peak.first));
+    await tester.pumpAndSettle();
+    expect(await sample(), idle);
+  });
+
+  testWidgets('the PassWall bar preserves the settings tab index',
+      (tester) async {
+    var selected = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: StatefulBuilder(
+        builder: (context, setState) => Scaffold(
+          bottomNavigationBar: AppBottomNavigationBar(
+            currentIndex: selected,
+            showProxyTabs: false,
+            onTap: (index) => setState(() => selected = index),
+          ),
+        ),
+      ),
+    ));
+
+    final bar = find.byType(BottomNavigationBar);
+    expect(tester.widget<BottomNavigationBar>(bar).items, hasLength(2));
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pumpAndSettle();
+    expect(selected, 3);
+    expect(tester.widget<BottomNavigationBar>(bar).currentIndex, 1);
+
+    await tester.tap(find.byIcon(Icons.home_rounded));
+    await tester.pumpAndSettle();
+    expect(selected, 0);
+    expect(tester.widget<BottomNavigationBar>(bar).currentIndex, 0);
+  });
+
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     for (final dark in [false, true]) {
       testWidgets(
@@ -46,7 +114,18 @@ void main() {
           expect(rect.width, closeTo(initial.first.width, 0.01));
         }
         final materialTheme = Theme.of(tester.element(regions.first));
-        expect(materialTheme.splashFactory, InkSparkle.splashFactory);
+        expect(materialTheme.splashFactory, const NavigationInkFactory());
+        final context = tester.element(regions.last);
+        final tile = tester.renderObject<RenderBox>(regions.last);
+        final ink = materialTheme.splashFactory.create(
+            controller: Material.of(context),
+            referenceBox: tile,
+            position: tile.size.center(Offset.zero),
+            color: theme.splashColor,
+            textDirection: TextDirection.ltr);
+        expect(ink.referenceBox.size.width,
+            tester.getSize(find.byType(BottomNavigationBar)).width);
+        ink.dispose();
         expect(materialTheme.highlightColor, Colors.transparent);
         expect(materialTheme.splashColor, theme.splashColor);
         expect(

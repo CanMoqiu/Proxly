@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter_svg/flutter_svg.dart';
 
+import 'setup_wizard_page.dart';
+import '../widgets/app_buttons.dart';
 import '../l10n/app_locale.dart';
+import '../core/proxy_backends/passwall_adapter.dart';
 import '../services/clash_host_validator.dart';
 import '../services/connection_feedback.dart';
 import '../services/connection_settings_store.dart';
@@ -36,6 +39,19 @@ class _DeviceManagementSheetState extends State<DeviceManagementSheet> {
 
   void _reveal(String? id) => setState(() => _revealedDevice = id);
 
+  Future<void> _installDemo() async {
+    if (_busy || !_store.canSwitchDevice) return;
+    setState(() => _busy = true);
+    try {
+      final demo = await confirmDemoDownload(context);
+      if (mounted && demo != null) AppPopup.close(context, demo);
+    } catch (_) {
+      _showError('安装演示包失败，请重试。');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _add() async {
     setState(() {
       _busy = true;
@@ -53,25 +69,28 @@ class _DeviceManagementSheetState extends State<DeviceManagementSheet> {
     }
   }
 
-  Future<void> _delete(DeviceProfile device) async {
+  Future<void> _delete(DeviceProfile device, {required bool onlyDevice}) async {
     _reveal(null);
+    final lastDemo = device.isDemo && onlyDevice;
     final confirmed = await AppPopup.dialog<bool>(
       context: context,
       builder: (context) => AppDialog(
-        title: Text(tr('删除设备')),
-        content: Text(device.name),
+        title: Text(tr(device.isDemo ? '删除演示数据？' : '删除设备')),
+        content: Text(lastDemo
+            ? tr('这是唯一的设备。删除后将返回引导页，保留应用偏好。也可以取消，先新增设备。')
+            : device.isDemo
+                ? tr('将移除本机的演示包，其他设备不受影响。')
+                : device.name),
         actions: [
-          TextButton(
+          AppActionButton(
+            variant: AppButtonVariant.text,
             onPressed: () => AppPopup.close(context),
             child: Text(tr('取消')),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
+          AppActionButton(
+            variant: AppButtonVariant.danger,
             onPressed: () => AppPopup.close(context, true),
-            child: Text(tr('删除')),
+            child: Text(tr(lastDemo ? '删除并返回引导页' : '删除')),
           ),
         ],
       ),
@@ -80,6 +99,12 @@ class _DeviceManagementSheetState extends State<DeviceManagementSheet> {
     setState(() => _busy = true);
     try {
       await _store.deleteDevice(device.id);
+      if (mounted && device.isDemo && _store.activeDevice == null) {
+        Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => const SetupWizardPage()),
+            (_) => false);
+        return;
+      }
       if (mounted) _reload();
     } catch (_) {
       _showError('无法删除设备，请重试。');
@@ -100,26 +125,43 @@ class _DeviceManagementSheetState extends State<DeviceManagementSheet> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        AppSheetHeader(title: tr('选择控制器')),
+        const AppSheetDivider.header(),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  tr('选择控制器'),
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                onPressed: _busy ? null : _add,
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(tr('新增设备')),
-              ),
-            ],
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+          child: FutureBuilder<List<DeviceProfile>>(
+            future: _devices,
+            builder: (context, snapshot) => ListenableBuilder(
+              listenable: _store.profilesChanged,
+              builder: (context, _) => Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  spacing: 8,
+                  children: [
+                    if (snapshot.hasData &&
+                        !snapshot.data!.any((d) => d.isDemo))
+                      Flexible(
+                          child: AppActionButton(
+                        style: OutlinedButton.styleFrom(
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 12)),
+                        variant: AppButtonVariant.secondary,
+                        onPressed: _busy || !_store.canSwitchDevice
+                            ? null
+                            : _installDemo,
+                        child: Text(tr('演示数据'), textAlign: TextAlign.center),
+                      )),
+                    Flexible(
+                        flex: 2,
+                        child: AppActionButton(
+                          style: FilledButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12)),
+                          onPressed: _busy ? null : _add,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          child: Text(tr('新增设备'), textAlign: TextAlign.center),
+                        )),
+                  ]),
+            ),
           ),
         ),
         Flexible(
@@ -129,7 +171,8 @@ class _DeviceManagementSheetState extends State<DeviceManagementSheet> {
               if (snapshot.hasError) {
                 return Center(
                   heightFactor: 1,
-                  child: TextButton(
+                  child: AppActionButton(
+                    variant: AppButtonVariant.text,
                     onPressed: _reload,
                     child: Text(tr('重试')),
                   ),
@@ -152,7 +195,8 @@ class _DeviceManagementSheetState extends State<DeviceManagementSheet> {
                         padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                         child: Text(tr('远端操作完成后可切换设备。')),
                       ),
-                    for (final device in snapshot.data!) _deviceRow(device),
+                    for (final device in snapshot.data!)
+                      _deviceRow(device, snapshot.data!.length == 1),
                   ],
                 ),
               );
@@ -163,7 +207,7 @@ class _DeviceManagementSheetState extends State<DeviceManagementSheet> {
     );
   }
 
-  Widget _deviceRow(DeviceProfile device) {
+  Widget _deviceRow(DeviceProfile device, bool onlyDevice) {
     final active = _store.activeDevice?.id == device.id;
     return _DeviceRow(
       key: ValueKey('device-row-${device.id}'),
@@ -174,7 +218,9 @@ class _DeviceManagementSheetState extends State<DeviceManagementSheet> {
       onSelect: !_busy && (active || _store.canSwitchDevice)
           ? () => AppPopup.close(context, device)
           : null,
-      onDelete: active || _busy ? null : () => _delete(device),
+      onDelete: (active && !(device.isDemo && onlyDevice)) || _busy
+          ? null
+          : () => _delete(device, onlyDevice: onlyDevice),
     );
   }
 }
@@ -253,20 +299,20 @@ class _DeviceRowState extends State<_DeviceRow> {
                 child: IgnorePointer(
                   ignoring: !revealed,
                   child: Material(
-                    color: theme.colorScheme.errorContainer,
-                    child: InkWell(
+                    color: theme.colorScheme.error,
+                    child: AppInkWell(
                       onTap: onDelete,
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(Icons.delete_outline_rounded,
-                              color: theme.colorScheme.onErrorContainer),
+                              color: theme.colorScheme.onError),
                           Text(
                             tr('删除'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: theme.colorScheme.onErrorContainer,
+                              color: theme.colorScheme.onError,
                               fontSize: 11,
                             ),
                           ),
@@ -343,6 +389,9 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
   );
   final _password = TextEditingController();
   RouterTool? _backendChoice;
+  bool get _passWall =>
+      (_backendChoice ?? widget.device?.routerTool) == RouterTool.passWall;
+  late final _newDeviceId = ConnectionSettingsStore.reserveInitialDeviceId();
   bool _loadingCredentials = false;
   bool _credentialsUnavailable = false;
   bool _testing = false;
@@ -396,8 +445,9 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
   }
 
   String? _validatedHost() {
-    final endpoint =
-        ClashHostValidator.fromFields(_host.text, _controllerPort.text);
+    final endpoint = ClashHostValidator.connectionEndpoint(
+        _host.text, _controllerPort.text,
+        sshOnly: _passWall, savedPort: _initialEndpoint?.portText);
     if (endpoint.error == null) return endpoint.address;
     _setResult(endpoint.error!);
     return null;
@@ -418,24 +468,42 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
       _result = null;
     });
     final revision = _inputRevision;
+    final passWall = _passWall;
     try {
-      await (widget.detectionService ?? RouterDetectionService()).detect(
-        host: host,
-        token: _token.text.trim(),
-        sshPassword: '',
-        sshPort: 22,
-      );
+      if (passWall) {
+        final port = ConnectionSettings.parseSshPort(_port.text);
+        if (port == null) {
+          _setResult(tr('SSH 端口必须为 1–65535 之间的整数'));
+          return;
+        }
+        await const PassWallAdapter().inspect(ConnectionSettings(
+          deviceId: widget.device?.id ?? _newDeviceId,
+          host: host,
+          token: '',
+          sshPassword: _password.text,
+          sshPort: port,
+        ));
+      } else {
+        await (widget.detectionService ?? RouterDetectionService()).detect(
+          host: host,
+          token: _token.text.trim(),
+          sshPassword: '',
+          sshPort: 22,
+        );
+      }
       if (mounted && revision == _inputRevision) {
         _setResult(tr('连接正常'), success: true);
       }
     } catch (error) {
       if (mounted && revision == _inputRevision) {
         _setResult(
-          tr(switch (error) {
-            StateError(message: 'unauthorized') => '请检查控制器密钥。',
-            FormatException() => '控制器响应无效，请检查端口。',
-            _ => ConnectionFeedback.unavailable,
-          }),
+          tr(passWall
+              ? PassWallAdapter.failureMessage(error)
+              : switch (error) {
+                  StateError(message: 'unauthorized') => '请检查控制器密钥。',
+                  FormatException() => '控制器响应无效，请检查端口。',
+                  _ => ConnectionFeedback.unavailable,
+                }),
         );
       }
     } finally {
@@ -456,6 +524,7 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
     try {
       await _store.saveDevice(
         id: widget.device?.id,
+        newDeviceId: widget.device == null ? _newDeviceId : null,
         name: name.isEmpty ? host : name,
         host: host,
         token: _token.text.trim(),
@@ -476,7 +545,10 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
   Future<void> _chooseBackend() async {
     final choice = await showControllerBackendPicker(
         context, _backendChoice ?? widget.device?.routerTool);
-    if (mounted && choice != null) setState(() => _backendChoice = choice);
+    if (mounted && choice != null) {
+      _edited('');
+      setState(() => _backendChoice = choice);
+    }
   }
 
   @override
@@ -487,7 +559,7 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
     return Scaffold(
       backgroundColor: palette.pageBackground,
       appBar: AppBar(
-        leading: IconButton(
+        leading: AppIconButton(
           tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.maybePop(context),
@@ -524,11 +596,13 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
                     if (_loadingCredentials) const LinearProgressIndicator(),
                     if (_credentialsUnavailable) ...[
                       Text(tr('凭据暂时不可用，请解锁设备后重试。已保存的配置未被删除。')),
-                      TextButton(
+                      AppActionButton(
+                        variant: AppButtonVariant.text,
                         onPressed: _loadCredentials,
                         child: Text(tr('重试')),
                       ),
-                      TextButton(
+                      AppActionButton(
+                        variant: AppButtonVariant.text,
                         onPressed: () =>
                             setState(() => _credentialsUnavailable = false),
                         child: Text(tr('重新填写凭据')),
@@ -549,7 +623,8 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
                       onChanged: _edited,
                     ),
                     const SizedBox(height: 12),
-                    OutlinedButton(
+                    AppActionButton(
+                      variant: AppButtonVariant.secondary,
                       onPressed: _ready && !_testing ? _test : null,
                       child: Text(tr(_testing ? '检查中…' : '测试连接')),
                     ),
@@ -567,7 +642,7 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
                         ),
                       ),
                     const SizedBox(height: 16),
-                    FilledButton(
+                    AppActionButton(
                       onPressed: _ready && !_testing ? _save : null,
                       child: Text(tr(_saving ? '正在保存设置...' : '保存')),
                     ),

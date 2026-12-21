@@ -17,6 +17,14 @@ class PackageValidationTest(unittest.TestCase):
             with self.subTest(names=invalid), self.assertRaises(ValueError):
                 validate_native_architectures(invalid, 'release')
 
+    def test_split_requires_only_the_declared_abi(self):
+        for abi in ('arm64-v8a', 'x86_64'):
+            names = {f'lib/{abi}/libapp.so', f'lib/{abi}/libflutter.so'}
+            self.assertEqual(validate_native_architectures(names, 'release', abi), [abi])
+            for invalid in (names | {'lib/x86/libapp.so'}, {f'lib/{abi}/libflutter.so'}):
+                with self.assertRaises(ValueError):
+                    validate_native_architectures(invalid, 'release', abi)
+
     def test_debug_retains_both_engines_without_requiring_aot(self):
         names = ['lib/arm64-v8a/libflutter.so', 'lib/x86_64/libflutter.so']
         self.assertEqual(validate_native_architectures(names, 'debug'),

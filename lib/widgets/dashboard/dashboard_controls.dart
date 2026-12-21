@@ -1,3 +1,4 @@
+import '../app_buttons.dart';
 import '../app_popup.dart';
 import 'dart:async';
 
@@ -12,11 +13,12 @@ import '../../services/clash_service.dart';
 import '../../services/connection_settings_store.dart';
 import '../../services/openclash_quick_settings_service.dart';
 import '../../services/openclash_restart_coordinator.dart';
-import '../../services/optional_settings_visibility.dart';
 import '../../services/router_tool.dart';
 import '../../services/ssh_service.dart';
 import '../../services/ssh_host_trust_service.dart';
 import 'ssh_trust_card.dart';
+import '../../core/proxy_backends/native_proxy_adapter.dart';
+import '../../core/proxy_backends/runtime_log.dart';
 import '../../theme/app_theme.dart';
 import '../app_feedback.dart';
 import '../../pages/clash_config_editor_page.dart';
@@ -359,7 +361,7 @@ class _DashboardControlsState extends State<DashboardControls>
 
   Future<void> _readPage({required bool silent}) async {
     final tool = await ConnectionSettingsStore.instance.loadRouterTool();
-    if (!mounted) return;
+    if (!mounted || !tool.supportsClashQuickSettings) return;
     if (tool == RouterTool.generic) {
       if (widget.refreshQuickSettings) await _loadQuickSettings(silent: silent);
       return;
@@ -398,7 +400,9 @@ class _DashboardControlsState extends State<DashboardControls>
           ]);
         }
 
-        if (widget.readSession != null) {
+        if (ConnectionSettingsStore.instance.isDemo) {
+          await read((_) => throw StateError('Offline device'));
+        } else if (widget.readSession != null) {
           await widget.readSession!(read);
         } else {
           final settings = await ClashConfigFileService.loadSettings();
@@ -600,11 +604,13 @@ class _DashboardControlsState extends State<DashboardControls>
           title: Text(tr('切换当前配置？')),
           content: Text(tr('将切换到 ${selected.name} 并重启代理服务。重启期间代理会短暂断开。')),
           actions: [
-            TextButton(
+            AppActionButton(
+              variant: AppButtonVariant.text,
               onPressed: () => AppPopup.close(dialogContext, false),
               child: Text(tr('取消')),
             ),
-            FilledButton(
+            AppActionButton(
+              variant: AppButtonVariant.caution,
               onPressed: () => AppPopup.close(dialogContext, true),
               child: Text(tr('切换并重启')),
             ),
@@ -685,9 +691,10 @@ class _DashboardControlsState extends State<DashboardControls>
     if (_operationBusy) return;
     final store = ConnectionSettingsStore.instance;
     final generation = store.deviceGeneration;
-    final clearRuntimeLog = (store.activeDevice?.routerTool ?? _routerTool) ==
-            RouterTool.openClash &&
-        OptionalSettingsVisibility.read(await SharedPreferences.getInstance());
+    final tool = store.activeDevice?.routerTool ?? _routerTool;
+    final clearRuntimeLog = RuntimeLog.files(tool).isNotEmpty &&
+        OpenClashRestartCoordinator.readManualLogCleanup(
+            await SharedPreferences.getInstance());
     if (!mounted || generation != store.deviceGeneration || _operationBusy) {
       return;
     }
@@ -754,7 +761,7 @@ class _DashboardControlsState extends State<DashboardControls>
       _DashboardCache.dns => (
           '清理 DNS 缓存？',
           '清理 DNS 缓存',
-          '将清理 Clash 内核的 DNS 解析缓存。确定继续？',
+          '将清理内核的 DNS 解析缓存。确定继续？',
           'DNS 缓存已清理',
           '清理 DNS 缓存超时，请检查控制器连接',
           service.flushDnsCache,
@@ -781,7 +788,15 @@ class _DashboardControlsState extends State<DashboardControls>
     }
     setState(() => _flushingCache = cache);
     try {
-      await flush();
+      if ((store.activeDevice?.routerTool ?? _routerTool) ==
+          RouterTool.singBox) {
+        const adapter = SingBoxProxyAdapter();
+        await (cache == _DashboardCache.dns
+            ? adapter.flushDns(generation)
+            : adapter.flushFakeIp(generation));
+      } else {
+        await flush();
+      }
       _showSnack(success, success: true);
     } on TimeoutException {
       _showSnack(timeout, success: false);
@@ -797,23 +812,36 @@ class _DashboardControlsState extends State<DashboardControls>
 
   Future<void> _closeAllConnections() async {
     if (_operationBusy) return;
+    final store = ConnectionSettingsStore.instance;
+    final generation = store.deviceGeneration;
     final confirmed = await _confirmMaintenanceAction(
       title: '关闭所有连接？',
       confirmText: '关闭连接',
-      message: '将立即关闭所有当前 Clash 代理连接，部分应用可能会自动重新连接。确定继续？',
+      message: '将立即关闭当前所有代理连接，部分应用可能会自动重新连接。确定继续？',
     );
-    if (!confirmed || !mounted || _operationBusy) return;
+    if (!confirmed ||
+        !mounted ||
+        _operationBusy ||
+        generation != store.deviceGeneration) {
+      return;
+    }
     setState(() => _closingConnections = true);
     try {
-      await ClashService.instance.loadConfig();
-      await ClashService.instance.closeAllConnections();
+      if ((store.activeDevice?.routerTool ?? _routerTool) ==
+          RouterTool.singBox) {
+        await const SingBoxProxyAdapter().closeConnections(generation);
+      } else {
+        await ClashService.instance.closeAllConnections();
+      }
       ClashDataHub.instance.resetBaseline(clearSnapshot: true);
       unawaited(
         ClashDataHub.instance
-            .refresh(force: true)
+            .refresh(
+                force: true,
+                includeProviders: _routerTool.supportsProviderTraffic)
             .then<void>((_) {}, onError: (_) {}),
       );
-      _showSnack('所有 Clash 代理连接已关闭', success: true);
+      _showSnack('所有代理连接已关闭', success: true);
     } on TimeoutException {
       _showSnack('关闭连接超时，请检查控制器连接', success: false);
     } catch (error) {
@@ -838,11 +866,12 @@ class _DashboardControlsState extends State<DashboardControls>
         title: Text(tr(title)),
         content: Text(tr(message)),
         actions: [
-          TextButton(
+          AppActionButton(
+            variant: AppButtonVariant.text,
             onPressed: () => AppPopup.close(dialogContext, false),
             child: Text(tr('取消')),
           ),
-          FilledButton(
+          AppActionButton(
             onPressed: () => AppPopup.close(dialogContext, true),
             child: Text(tr(confirmText)),
           ),
@@ -1049,7 +1078,7 @@ class _DashboardControlsState extends State<DashboardControls>
   String get _restartStatusLabel => switch (_restartCoordinator.phase) {
         OpenClashRestartPhase.saving => '正在保存设置...',
         OpenClashRestartPhase.restarting => '正在重启代理服务...',
-        OpenClashRestartPhase.waitingForOnline => '等待 Clash 重新上线...',
+        OpenClashRestartPhase.waitingForOnline => '等待代理服务上线...',
         OpenClashRestartPhase.verifying => '正在验证设置...',
         OpenClashRestartPhase.failed when _restartCoordinator.canRetry =>
           '重试重启',
@@ -1113,8 +1142,10 @@ class _DashboardControlsState extends State<DashboardControls>
           activityLabel: _showAppBarActivity ? tr(_appBarActivityLabel) : null,
           refresh: _refreshPage,
           supportsYaml: _routerTool.supportsSshManagement,
-          supportsQuickSettings: _quickSettings == null ||
-              OpenClashQuickSettingKey.values.any(_quickSettings!.supports),
+          supportsQuickSettings: _routerTool.supportsClashQuickSettings &&
+              (_quickSettings == null ||
+                  OpenClashQuickSettingKey.values
+                      .any(_quickSettings!.supports)),
           currentYaml: _yamlCard.resolve(
               (
                 language,
@@ -1152,7 +1183,7 @@ class _DashboardControlsState extends State<DashboardControls>
               ),
               () => ClashOperationsCard(
                     restartLabel: _restartStatusLabel,
-                    canRestart: _routerTool.supportsSshManagement,
+                    canRestart: _routerTool.supportsServiceRestart,
                     busy: _operationBusy,
                     flushingDns: _flushingCache == _DashboardCache.dns,
                     flushingFakeIp: _flushingCache == _DashboardCache.fakeIp,
@@ -1289,7 +1320,7 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               Text(tr('重启期间，代理连接会短暂中断。')),
-              if (widget.clearRuntimeLog) Text(tr('本次会先清空 OpenClash 运行日志。')),
+              if (widget.clearRuntimeLog) Text(tr('本次会先清空代理运行日志。')),
               if (_hasSavedPassword)
                 Text(tr('将使用当前设备已保存的 SSH 密码。'))
               else ...[
@@ -1302,7 +1333,7 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
                   decoration: InputDecoration(
                     labelText: tr('路由器 SSH 密码'),
                     errorText: _error == null ? null : tr(_error!),
-                    suffixIcon: IconButton(
+                    suffixIcon: AppIconButton(
                       tooltip: tr(_obscure ? '显示密码' : '隐藏密码'),
                       onPressed: () => setState(() => _obscure = !_obscure),
                       icon: Icon(
@@ -1317,23 +1348,17 @@ class _SshPasswordDialogState extends State<_SshPasswordDialog> {
             ],
           ),
           actions: [
-            TextButton(
+            AppActionButton(
+              variant: AppButtonVariant.text,
               onPressed: _saving ? null : () => AppPopup.close(context),
               child: Text(tr('取消')),
             ),
-            FilledButton(
-              onPressed: _saving ? null : _confirm,
-              child: _saving
-                  ? SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                        semanticsLabel: tr('正在保存路由器密码'),
-                      ),
-                    )
-                  : Text(tr('立即重启')),
+            AppActionButton(
+              variant: AppButtonVariant.caution,
+              loading: _saving,
+              loadingLabel: tr('正在保存路由器密码'),
+              onPressed: _confirm,
+              child: Text(tr('立即重启')),
             ),
           ],
         ));

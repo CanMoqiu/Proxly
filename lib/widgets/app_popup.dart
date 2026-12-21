@@ -1,5 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../core/text/option_label_order.dart';
+import '../theme/app_theme.dart';
+import '../l10n/app_locale.dart';
+import 'app_buttons.dart';
+
 /// Owns presentation only; callers retain operation and authentication state.
 abstract final class AppPopup {
   static final Set<Object> _presenting = {};
@@ -31,6 +36,72 @@ abstract final class AppPopup {
                 animationStyle: _animation,
               ));
 
+  static Future<T?> confirmDownload<T>({
+    required BuildContext context,
+    required String title,
+    required String packageName,
+    required int bytes,
+    required Future<T> Function(ValueChanged<double>) download,
+  }) async {
+    double? progress;
+    Object? failure;
+    StackTrace? trace;
+    final result = await dialog<T>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => StatefulBuilder(builder: (ctx, refresh) {
+        final busy = progress != null;
+        return PopScope<T>(
+          canPop: !busy,
+          child: AppDialog(
+            title: Text(title),
+            content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                      '$packageName · ${(bytes / 1024).toStringAsFixed(2)} KiB'),
+                  if (busy) ...[
+                    const SizedBox(height: 16),
+                    LinearProgressIndicator(value: progress),
+                  ],
+                ]),
+            actions: [
+              if (!busy)
+                AppActionButton(
+                    variant: AppButtonVariant.text,
+                    onPressed: () => close(ctx),
+                    child: Text(tr('取消'))),
+              AppActionButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        if (progress != null) return;
+                        refresh(() => progress = 0);
+                        T? installed;
+                        try {
+                          installed = await download((value) {
+                            if (ctx.mounted) {
+                              refresh(() => progress = value.clamp(0.0, 1.0));
+                            }
+                          });
+                        } catch (error, stack) {
+                          failure = error;
+                          trace = stack;
+                        }
+                        if (ctx.mounted) close<T>(ctx, installed);
+                      },
+                child: Text(busy ? '${(progress! * 100).floor()}%' : tr('下载')),
+              ),
+            ],
+          ),
+        );
+      }),
+    );
+    if (failure != null) Error.throwWithStackTrace(failure!, trace!);
+    return result;
+  }
+
   static Future<T?> sheet<T>({
     required BuildContext context,
     required WidgetBuilder builder,
@@ -44,7 +115,7 @@ abstract final class AppPopup {
                     from: context, to: navigator.context),
                 isScrollControlled: true,
                 useSafeArea: true,
-                showDragHandle: true,
+                showDragHandle: false,
                 barrierLabel:
                     MaterialLocalizations.of(context).modalBarrierDismissLabel,
                 backgroundColor: Theme.of(context).colorScheme.surface,
@@ -135,22 +206,99 @@ class AppSheetOption<T> {
       this.destructive = false});
 }
 
+class AppSheetDivider extends StatelessWidget {
+  const AppSheetDivider.header({super.key});
+
+  @override
+  Widget build(BuildContext context) => Divider(
+        height: 1,
+        thickness: 1,
+        color: AppPalette.of(context).border,
+      );
+}
+
+class AppSheetHeader extends StatelessWidget {
+  const AppSheetHeader({
+    super.key,
+    required this.title,
+  });
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final sheet = theme.bottomSheetTheme;
+    final handleSize = sheet.dragHandleSize ?? const Size(32, 4);
+    final canDismiss = ModalRoute.of(context) is ModalBottomSheetRoute;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Row(
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(0, 8, 8, 8),
+              child: Text(title,
+                  textAlign: TextAlign.start,
+                  style: theme.textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w600)),
+            ),
+          ),
+          Semantics(
+            container: true,
+            button: canDismiss,
+            label: canDismiss
+                ? MaterialLocalizations.of(context).modalBarrierDismissLabel
+                : null,
+            onTap: canDismiss ? () => AppPopup.close(context) : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: AppControlLayout.touchTarget,
+                minHeight: AppControlLayout.touchTarget,
+              ),
+              child: Align(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: Container(
+                  key: const ValueKey('app_sheet_drag_handle'),
+                  width: handleSize.width,
+                  height: handleSize.height,
+                  decoration: BoxDecoration(
+                    color: sheet.dragHandleColor ??
+                        theme.colorScheme.onSurfaceVariant,
+                    borderRadius: BorderRadius.circular(handleSize.height / 2),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const Spacer(),
+        ],
+      ),
+    );
+  }
+}
+
 class AppOptionsSheet<T> extends StatelessWidget {
   final String title;
   final String? description;
   final List<AppSheetOption<T>> options;
   final T? selectedValue;
+  final bool sortByLabel;
 
   const AppOptionsSheet(
       {super.key,
       required this.title,
       required this.options,
       this.description,
-      this.selectedValue});
+      this.selectedValue,
+      this.sortByLabel = false});
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final orderedOptions = sortByLabel
+        ? sortOptionsByLabel(options, (option) => option.label)
+        : options;
     return SafeArea(
         top: false,
         child: Padding(
@@ -160,40 +308,35 @@ class AppOptionsSheet<T> extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(title,
-                              style: theme.textTheme.titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w600)),
-                          if (description != null) ...[
-                            const SizedBox(height: 4),
-                            Text(description!,
-                                style: theme.textTheme.bodySmall),
-                          ],
-                        ])),
+                AppSheetHeader(title: title),
+                if (orderedOptions.isNotEmpty) const AppSheetDivider.header(),
+                if (description case final details?)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                    child: Text(details,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ),
                 Flexible(
-                    child: ListView(
+                    child: ListView.builder(
                   shrinkWrap: true,
                   padding: const EdgeInsets.only(bottom: 12),
-                  children: [
-                    for (final option in options) ...[
-                      if (option.destructive)
-                        const Divider(indent: 20, endIndent: 20),
-                      AppSheetOptionTile(
-                        label: option.label,
-                        subtitle: option.subtitle,
-                        leading: option.icon == null ? null : Icon(option.icon),
-                        selected: selectedValue == option.value,
-                        destructive: option.destructive,
-                        onTap: option.enabled
-                            ? () => AppPopup.close(context, option.value)
-                            : null,
-                      ),
-                    ]
-                  ],
+                  itemCount: orderedOptions.length,
+                  itemBuilder: (context, index) {
+                    final option = orderedOptions[index];
+                    return AppSheetOptionTile(
+                      label: option.label,
+                      subtitle: option.subtitle,
+                      leading: option.icon == null ? null : Icon(option.icon),
+                      trailing: const SizedBox.square(
+                          dimension: AppControlLayout.icon),
+                      selected: selectedValue == option.value,
+                      destructive: option.destructive,
+                      onTap: option.enabled
+                          ? () => AppPopup.close(context, option.value)
+                          : null,
+                    );
+                  },
                 )),
               ]),
         ));
@@ -206,32 +349,63 @@ class AppSheetOptionTile extends StatelessWidget {
     required this.label,
     this.subtitle,
     this.leading,
+    this.trailing,
     this.selected = false,
     this.destructive = false,
+    this.loading = false,
+    this.minHeight = AppControlLayout.touchTarget,
     this.onTap,
   });
 
   final String label;
   final String? subtitle;
   final Widget? leading;
+  final Widget? trailing;
   final bool selected;
   final bool destructive;
+  final bool loading;
+  final double minHeight;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final color = destructive ? Theme.of(context).colorScheme.error : null;
+    final tap = loading ? null : onTap;
+    final color = tap == null
+        ? AppPalette.of(context).textDisabled
+        : destructive
+            ? Theme.of(context).colorScheme.error
+            : null;
     return ListTile(
+      enableFeedback: false,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-      enabled: onTap != null,
+      minTileHeight: minHeight,
+      minLeadingWidth: AppControlLayout.icon,
+      horizontalTitleGap: AppControlLayout.rowGap,
+      enabled: tap != null,
       selected: selected,
       textColor: color,
       iconColor: color,
+      selectedColor: tap == null ? color : null,
       leading: leading,
       title: Text(label),
       subtitle: subtitle == null ? null : Text(subtitle!),
-      trailing: selected ? const Icon(Icons.check_rounded) : null,
-      onTap: onTap,
+      trailing: loading
+          ? TickerMode(
+              enabled: ModalRoute.isCurrentOf(context) ?? true,
+              child: const SizedBox.square(
+                dimension: AppControlLayout.icon,
+                child: Center(
+                  child: SizedBox.square(
+                    dimension: AppControlLayout.compactIcon,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              ),
+            )
+          : selected
+              ? const Icon(Icons.check_rounded)
+              : trailing,
+      onTap: tap,
     );
   }
 }

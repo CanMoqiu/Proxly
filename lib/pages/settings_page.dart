@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import '../widgets/app_buttons.dart';
 import '../l10n/app_locale.dart';
+import '../core/proxy_backends/passwall_adapter.dart';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -56,6 +58,7 @@ class _SettingsPageState extends State<SettingsPage>
   RouterTool _savedRouterTool = RouterTool.generic;
   ProxyCore _savedCore = ProxyCore.unknown;
   RouterTool? _backendChoice;
+  bool get _passWall => (_backendChoice ?? _routerTool) == RouterTool.passWall;
   bool _testing = false;
   int _testRevision = 0;
   int _settingsRevision = 0;
@@ -72,8 +75,6 @@ class _SettingsPageState extends State<SettingsPage>
       ].join("\u0000");
   bool _saving = false;
   bool _switchingDevice = false;
-  String? _deviceSwitchMessage;
-  bool _deviceSwitchFailed = false;
   Future<void>? _settingsReload;
   bool _updatingControllerValues = false;
   bool _settingsLoadFailed = false;
@@ -203,8 +204,10 @@ class _SettingsPageState extends State<SettingsPage>
       _deviceNameController: deviceName ?? '',
       _hostController: endpoint?.hostname ?? '',
       _controllerPort: endpoint?.portText ?? '',
-      _tokenController: settings.token,
-      _sshPasswordController: settings.sshPassword,
+      _tokenController:
+          ConnectionSettingsStore.instance.isDemo ? '' : settings.token,
+      _sshPasswordController:
+          ConnectionSettingsStore.instance.isDemo ? '' : settings.sshPassword,
       _sshPortController: settings.sshPort.toString(),
     };
     _restoreSavedController();
@@ -230,8 +233,9 @@ class _SettingsPageState extends State<SettingsPage>
       return;
     }
     FocusManager.instance.primaryFocus?.unfocus();
-    final endpoint = ClashHostValidator.fromFields(
-        _hostController.text, _controllerPort.text);
+    final endpoint = ClashHostValidator.connectionEndpoint(
+        _hostController.text, _controllerPort.text,
+        sshOnly: _passWall, savedPort: _savedFields[_controllerPort]);
     if (endpoint.error case final error?) {
       AppFeedback.showSnackBar(context, error, tone: AppFeedbackTone.error);
       return;
@@ -259,7 +263,7 @@ class _SettingsPageState extends State<SettingsPage>
         sshPassword: _sshPasswordController.text,
         sshPort: sshPort,
         routerTool: _backendChoice ?? _routerTool,
-        core: _core,
+        core: _passWall ? ProxyCore.unknown : _core,
         routerToolConfirmed: _backendChoice != null,
         temporaryBackendSelection: backendChanged,
         routerSelectionPending:
@@ -303,8 +307,9 @@ class _SettingsPageState extends State<SettingsPage>
       _setTestResult('SSH 端口必须为 1–65535 之间的整数', success: false);
       return;
     }
-    final endpoint = ClashHostValidator.fromFields(
-        _hostController.text, _controllerPort.text);
+    final endpoint = ClashHostValidator.connectionEndpoint(
+        _hostController.text, _controllerPort.text,
+        sshOnly: _passWall, savedPort: _savedFields[_controllerPort]);
     if (endpoint.error case final error?) {
       _setTestResult(error, success: false);
       return;
@@ -315,21 +320,44 @@ class _SettingsPageState extends State<SettingsPage>
       _testResult = null;
     });
     final input = _detectionInput;
+    final passWall = _passWall;
     final revision = ++_testRevision;
     try {
-      await (widget.detectionService ?? RouterDetectionService()).detect(
-        host: endpoint.address,
-        token: _tokenController.text.trim(),
-        sshPassword: '',
-        sshPort: ConnectionSettings.parseSshPort(_sshPortController.text) ?? 22,
-      );
-      if (!mounted || revision != _testRevision || input != _detectionInput) {
+      if (passWall) {
+        await const PassWallAdapter().inspect(ConnectionSettings(
+          host: endpoint.address,
+          token: '',
+          sshPassword: _sshPasswordController.text,
+          sshPort: ConnectionSettings.parseSshPort(_sshPortController.text)!,
+        ));
+      } else {
+        await (widget.detectionService ?? RouterDetectionService()).detect(
+          host: endpoint.address,
+          token: ConnectionSettingsStore.instance.isDemo
+              ? (await ConnectionSettingsStore.instance.load()).token
+              : _tokenController.text.trim(),
+          sshPassword: '',
+          sshPort:
+              ConnectionSettings.parseSshPort(_sshPortController.text) ?? 22,
+        );
+      }
+      if (!mounted ||
+          revision != _testRevision ||
+          input != _detectionInput ||
+          passWall != _passWall) {
         return;
       }
       _setTestResult('连接正常', success: true);
-    } catch (_) {
-      if (mounted && revision == _testRevision && input == _detectionInput) {
-        _setTestResult(ConnectionFeedback.unavailable, success: false);
+    } catch (error) {
+      if (mounted &&
+          revision == _testRevision &&
+          input == _detectionInput &&
+          passWall == _passWall) {
+        _setTestResult(
+            passWall
+                ? PassWallAdapter.failureMessage(error)
+                : ConnectionFeedback.unavailable,
+            success: false);
       }
     } finally {
       if (mounted && revision == _testRevision) {
@@ -356,11 +384,7 @@ class _SettingsPageState extends State<SettingsPage>
     if (_saving || _testing || _switchingDevice) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final store = ConnectionSettingsStore.instance;
-    cancelFeedbackClear('device_switch');
-    setState(() {
-      _switchingDevice = true;
-      _deviceSwitchMessage = null;
-    });
+    setState(() => _switchingDevice = true);
     try {
       final selected = await AppPopup.sheet<DeviceProfile>(
         context: context,
@@ -373,32 +397,25 @@ class _SettingsPageState extends State<SettingsPage>
       }
 
       if (!store.canSwitchDevice) {
-        _setDeviceSwitchFeedback('远端操作完成后可切换设备。', failed: true);
+        _showSwitchError('远端操作完成后可切换设备。');
         return;
       }
       await store.switchDevice(selected.id);
       await _settingsReload;
-      _setDeviceSwitchFeedback('已切换到 ${selected.name}');
     } on SecureStorageUnavailableException {
-      _setDeviceSwitchFeedback('无法读取目标设备的凭据，请解锁后重试。', failed: true);
+      _showSwitchError('无法读取目标设备的凭据，请解锁后重试。');
     } catch (_) {
-      _setDeviceSwitchFeedback('无法切换设备，请稍后重试。', failed: true);
+      _showSwitchError('无法切换设备，请稍后重试。');
     } finally {
       if (mounted) setState(() => _switchingDevice = false);
     }
   }
 
-  void _setDeviceSwitchFeedback(String message, {bool failed = false}) {
-    if (!mounted) return;
-    setState(() {
-      _deviceSwitchMessage = message;
-      _deviceSwitchFailed = failed;
-    });
-    scheduleFeedbackClear(
-      'device_switch',
-      isError: failed,
-      clear: () => setState(() => _deviceSwitchMessage = null),
-    );
+  void _showSwitchError(String message) {
+    if (mounted) {
+      AppFeedback.showSnackBar(context, tr(message),
+          tone: AppFeedbackTone.error);
+    }
   }
 
   Widget _controllerStatus(AppPalette palette) {
@@ -456,7 +473,6 @@ class _SettingsPageState extends State<SettingsPage>
     final cardBg = palette.surface;
     final cardBorder = palette.border;
     final textColor = palette.textPrimary;
-    final hintColor = palette.textSecondary;
     final bgColor = palette.pageBackground;
     final dividerColor = palette.border;
 
@@ -482,7 +498,8 @@ class _SettingsPageState extends State<SettingsPage>
         ),
       ),
       body: GestureDetector(
-        onTap: () => FocusScope.of(context).unfocus(),
+        // Clear the focused field from the route's focus history.
+        onTap: () => FocusScope.of(context).focusedChild?.unfocus(),
         child: AdaptiveContent(
           child: SingleChildScrollView(
             padding: AdaptiveScrollPadding.page(context, top: 24),
@@ -507,7 +524,7 @@ class _SettingsPageState extends State<SettingsPage>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  tr('控制器设置'),
+                                  tr(_passWall ? '设备设置' : '控制器设置'),
                                   style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w600,
@@ -522,16 +539,10 @@ class _SettingsPageState extends State<SettingsPage>
                             ),
                           ),
                           const SizedBox(width: 8),
-                          TextButton(
+                          AppActionButton(
+                            variant: AppButtonVariant.text,
                             key: const ValueKey('settings_switch_device'),
-                            style: ButtonStyle(
-                              splashFactory: NoSplash.splashFactory,
-                              overlayColor: WidgetStateProperty.resolveWith(
-                                (states) => states.contains(WidgetState.pressed)
-                                    ? Colors.transparent
-                                    : null,
-                              ),
-                            ),
+                            showPressFeedback: false,
                             onPressed: _saving || _testing || _switchingDevice
                                 ? null
                                 : _openDeviceSwitcher,
@@ -539,25 +550,11 @@ class _SettingsPageState extends State<SettingsPage>
                           ),
                         ],
                       ),
-                      if (_deviceSwitchMessage case final message?) ...[
-                        const SizedBox(height: 12),
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            tr(message),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: _deviceSwitchFailed
-                                  ? palette.error
-                                  : palette.success,
-                            ),
-                          ),
-                        ),
-                      ],
                       const SizedBox(height: 16),
                       if (_settingsLoadFailed) ...[
                         Text(tr('凭据暂时不可用，请解锁设备后重试。已保存的配置未被删除。')),
-                        TextButton(
+                        AppActionButton(
+                          variant: AppButtonVariant.text,
                           onPressed: _loadSettings,
                           child: Text(tr('重试')),
                         ),
@@ -575,7 +572,9 @@ class _SettingsPageState extends State<SettingsPage>
                           backendEdited: _backendChoice != null &&
                               _backendChoice != _savedRouterTool,
                           onChooseBackend: _chooseBackend,
-                          enabled: !_saving && !_switchingDevice,
+                          enabled: !_saving &&
+                              !_switchingDevice &&
+                              !ConnectionSettingsStore.instance.isDemo,
                           fillControllerDefaultsOnBlur: widget.active,
                           editedFields: {
                             for (final entry in _savedFields.entries)
@@ -587,39 +586,30 @@ class _SettingsPageState extends State<SettingsPage>
                         Row(
                           children: [
                             Expanded(
-                              child: OutlinedButton(
-                                onPressed:
-                                    _testing || _saving || _switchingDevice
-                                        ? null
-                                        : _testConnection,
+                              child: AppActionButton(
+                                variant: AppButtonVariant.secondary,
+                                loading: _testing,
+                                loadingLabel: tr('测试连接'),
+                                onPressed: _saving || _switchingDevice
+                                    ? null
+                                    : _testConnection,
                                 style: DashboardButtonStyle.action,
-                                child: _testing
-                                    ? const SizedBox.square(
-                                        dimension: 16,
-                                        child: CircularProgressIndicator(
-                                            strokeWidth: 2),
-                                      )
-                                    : AdaptiveSingleLineText(tr('测试连接')),
+                                child: AdaptiveSingleLineText(tr('测试连接')),
                               ),
                             ),
                             const SizedBox(width: 10),
                             Expanded(
                               flex: 2,
-                              child: FilledButton(
-                                onPressed:
-                                    _testing || _saving || _switchingDevice
-                                        ? null
-                                        : _saveSettings,
+                              child: AppActionButton(
+                                loading: _saving,
+                                loadingLabel: tr('保存'),
+                                onPressed: _testing ||
+                                        _switchingDevice ||
+                                        ConnectionSettingsStore.instance.isDemo
+                                    ? null
+                                    : _saveSettings,
                                 style: DashboardButtonStyle.action,
-                                child: _saving
-                                    ? const SizedBox.square(
-                                        dimension: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: Colors.white,
-                                        ),
-                                      )
-                                    : AdaptiveSingleLineText(tr('保存')),
+                                child: AdaptiveSingleLineText(tr('保存')),
                               ),
                             ),
                           ],
@@ -671,8 +661,6 @@ class _SettingsPageState extends State<SettingsPage>
                   title: tr('高级选项'),
                   cardBg: cardBg,
                   cardBorder: cardBorder,
-                  textColor: textColor,
-                  hintColor: hintColor,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -685,8 +673,6 @@ class _SettingsPageState extends State<SettingsPage>
                   title: tr('关于 Proxly'),
                   cardBg: cardBg,
                   cardBorder: cardBorder,
-                  textColor: textColor,
-                  hintColor: hintColor,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const AboutPage()),
@@ -706,8 +692,6 @@ class _NavRow extends StatelessWidget {
   final String title;
   final Color cardBg;
   final Color cardBorder;
-  final Color textColor;
-  final Color hintColor;
   final VoidCallback onTap;
 
   const _NavRow({
@@ -715,56 +699,17 @@ class _NavRow extends StatelessWidget {
     required this.title,
     required this.cardBg,
     required this.cardBorder,
-    required this.textColor,
-    required this.hintColor,
     required this.onTap,
   });
 
   @override
-  Widget build(BuildContext context) {
-    AppLocaleScope.watch(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        decoration: BoxDecoration(
-          color: cardBg,
+  Widget build(BuildContext context) => Material(
+        color: cardBg,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: cardBorder, width: 0.5),
+          side: BorderSide(color: cardBorder, width: 0.5),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: Theme.of(context)
-                    .colorScheme
-                    .primary
-                    .withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: Icon(
-                icon,
-                size: 18,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                tr(title),
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: textColor,
-                ),
-              ),
-            ),
-            Icon(Icons.chevron_right_rounded, size: 18, color: hintColor),
-          ],
-        ),
-      ),
-    );
-  }
+        child: AppNavigationRow(icon: icon, title: title, onTap: onTap),
+      );
 }

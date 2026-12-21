@@ -218,14 +218,11 @@ class _DashboardReorderableListState extends State<DashboardReorderableList>
               foregroundDecoration: BoxDecoration(
                 border: Border(
                   top: BorderSide(
-                      color: boundary == index && _dropIndex != dragged
-                          ? primary
-                          : Colors.transparent,
+                      color: boundary == index ? primary : Colors.transparent,
                       width: 2),
                   bottom: BorderSide(
                       color: boundary == widget.children.length &&
-                              index == widget.children.length - 1 &&
-                              _dropIndex != dragged
+                              index == widget.children.length - 1
                           ? primary
                           : Colors.transparent,
                       width: 2),

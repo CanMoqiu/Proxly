@@ -1,3 +1,4 @@
+import 'app_buttons.dart';
 import 'app_popup.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -6,6 +7,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../core/files/app_file_export.dart';
 import '../l10n/app_locale.dart';
 import '../services/clash_config_file_service.dart';
 import '../services/connection_settings_store.dart';
@@ -30,14 +32,13 @@ class YamlFileActions {
           if (hasUnsavedChanges) tr('未保存的修改也会丢弃。'),
         ].join('\n\n')),
         actions: [
-          TextButton(
+          AppActionButton(
+              variant: AppButtonVariant.text,
               onPressed: () => AppPopup.close(context, false),
               child: Text(tr('取消'))),
-          FilledButton(
+          AppActionButton(
+              variant: AppButtonVariant.danger,
               onPressed: () => AppPopup.close(context, true),
-              style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError),
               child: Text(tr('删除'))),
         ],
       ),
@@ -75,10 +76,12 @@ class YamlFileActions {
                   title: Text(tr('覆盖已有配置？')),
                   content: Text(name),
                   actions: [
-                    TextButton(
+                    AppActionButton(
+                        variant: AppButtonVariant.text,
                         onPressed: () => AppPopup.close(context, false),
                         child: Text(tr('取消'))),
-                    FilledButton(
+                    AppActionButton(
+                        variant: AppButtonVariant.primary,
                         onPressed: () => AppPopup.close(context, true),
                         child: Text(tr('覆盖'))),
                   ]));
@@ -137,12 +140,10 @@ class YamlFileActions {
     if (bytes.length > ClashConfigFileService.maxConfigBytes) {
       throw const FormatException('文件超过 5 MB 限制');
     }
-    final path = await FilePicker.platform.saveFile(
+    return AppFileExport.save(
         dialogTitle: tr('导出配置'),
         fileName: file.name,
-        type: FileType.custom,
-        allowedExtensions: const ['yaml', 'yml'],
+        extensions: const ['yaml', 'yml'],
         bytes: bytes);
-    return path != null;
   }
 }

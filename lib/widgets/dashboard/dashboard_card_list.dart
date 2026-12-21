@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../app_buttons.dart';
 import '../../l10n/app_locale.dart';
 import '../../services/dashboard_layout_store.dart';
 import '../../theme/app_theme.dart';
@@ -31,14 +32,6 @@ class DashboardCardList extends StatefulWidget {
 }
 
 class _DashboardCardListState extends State<DashboardCardList> {
-  static final _editorButtonStyle = DashboardButtonStyle.action.copyWith(
-    splashFactory: NoSplash.splashFactory,
-    overlayColor: WidgetStateProperty.resolveWith(
-      (states) =>
-          states.contains(WidgetState.pressed) ? Colors.transparent : null,
-    ),
-  );
-
   final _scrollController = ScrollController();
   int _footerRevealGeneration = 0;
 
@@ -131,8 +124,10 @@ class _DashboardCardListState extends State<DashboardCardList> {
                       style: TextStyle(
                           fontSize: 12, color: palette.textSecondary)),
                 const SizedBox(height: DashboardButtonStyle.spacing),
-                TextButton(
-                    style: _editorButtonStyle,
+                AppActionButton(
+                    variant: AppButtonVariant.text,
+                    style: DashboardButtonStyle.action,
+                    showPressFeedback: false,
                     onPressed: () {
                       widget.onSave(layout.reset());
                       _revealFooter();
@@ -145,16 +140,18 @@ class _DashboardCardListState extends State<DashboardCardList> {
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Text(tr('卡片已隐藏，点击下方自定义首页以恢复。'),
                         textAlign: TextAlign.center)),
-              TextButton.icon(
+              AppActionButton(
+                variant: AppButtonVariant.text,
                 key: const ValueKey('home_customize_button'),
                 onPressed: widget.onEditPressed,
-                style: _editorButtonStyle,
+                style: DashboardButtonStyle.action,
+                showPressFeedback: false,
                 icon: Icon(
                     editing
                         ? Icons.check_rounded
                         : Icons.dashboard_customize_outlined,
                     size: DashboardButtonStyle.iconSize),
-                label: Text(tr(editing ? '完成' : '自定义首页')),
+                child: Text(tr(editing ? '完成' : '自定义首页')),
               ),
             ]),
           ),
@@ -172,7 +169,7 @@ class _DashboardCardListState extends State<DashboardCardList> {
                           Positioned(
                               top: 0,
                               right: 0,
-                              child: IconButton(
+                              child: AppIconButton(
                                 key: ValueKey('visible_${id.name}'),
                                 style: DashboardButtonStyle.icon,
                                 alignment: Alignment.topRight,
@@ -217,12 +214,12 @@ class _AddDashboardCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
         child: Row(
           children: [
-            IconButton(
+            AppIconButton(
               style: DashboardButtonStyle.icon,
               tooltip: '${tr('添加')} $title',
               onPressed: onAdd,
               icon: CircleAvatar(
-                radius: 15,
+                radius: 14,
                 backgroundColor: theme.colorScheme.primary,
                 foregroundColor: theme.colorScheme.onPrimary,
                 child: const Icon(Icons.add_rounded, size: 20),

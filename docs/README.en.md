@@ -6,11 +6,21 @@
 
 | Guide | Contents |
 | --- | --- |
-| [User guide](dashboard.en.md) | Device switching, Home customization, software support, YAML management, and app updates |
+| [User guide](dashboard.en.md) | First-time setup, device switching, Home customization, backend support, YAML management, and app updates |
+| [Demo](dashboard.en.md#try-the-demo) | Explore OpenClash offline, add a real device, and remove the demo |
+| [Backup and restore](dashboard.en.md#backup-and-restore) | App configuration import and export, restoration during setup, and credentials |
 | [iOS installation](ios-selfsign.en.md) | Signing and installation on iPhone and iPad, downloading IPAs in the app, in-place updates, and renewal |
 | [Zashboard panel](bundled-zashboard.en.md) | Layout, connection cards, imports, and updates |
 
 Download packages from [Releases](https://github.com/CanMoqiu/Proxly/releases). Submit questions and suggestions through [issue forms](https://github.com/CanMoqiu/Proxly/issues/new/choose); use [private reporting](../SECURITY.en.md) for vulnerabilities.
+
+## Legal documents
+
+These documents are available during first-time setup and under **Settings → About Proxly → Legal documents**.
+
+- [Terms of Use](../assets/onboarding/terms.en.md)
+- [Disclaimer](../assets/onboarding/disclaimer.en.md)
+- [Privacy Policy](../assets/onboarding/privacy.en.md)
 
 ## Development and maintenance
 
@@ -19,6 +29,7 @@ Download packages from [Releases](https://github.com/CanMoqiu/Proxly/releases). 
 | [Contributing](../CONTRIBUTING.en.md) | Development environment, [where new code belongs](../CONTRIBUTING.en.md#where-new-code-belongs), submissions, and bilingual documentation |
 | [Mobile builds](mobile-builds.en.md) | Actions, local builds, signing, and release verification |
 | [Dialog rules](popup-interactions.en.md) | Components, asynchronous results, and interaction constraints |
+| [Buttons, function icons, and component layout](ui-controls.en.md) | Shared controls, hit targets, alignment, and platform checks |
 | [Bundled fonts](../assets/fonts/README.en.md) | Provenance, licensing, and loading |
 | [iOS launch assets](../ios/Runner/Assets.xcassets/LaunchImage.imageset/README.en.md) | Creating and updating the icon PDF |
 

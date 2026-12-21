@@ -21,6 +21,8 @@ void main() {
       await tester.pumpAndSettle();
       final tiles = find.byType(ListTile);
       expect(tiles, findsNWidgets(2));
+      expect(find.byIcon(Icons.router_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.upload_file_outlined), findsOneWidget);
       await tester.tap(tiles.at(source.index));
       await tester.pumpAndSettle();
       expect(chosen, source);

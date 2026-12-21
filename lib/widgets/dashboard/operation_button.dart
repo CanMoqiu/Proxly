@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
+import '../app_buttons.dart';
 import '../adaptive_ui.dart';
 import 'dashboard_button_style.dart';
 
 class DashboardOperationButton extends StatelessWidget {
-  static const _warningFill = Color(0xFFD97706);
-
   final String label;
   final IconData icon;
   final bool warning;
@@ -22,24 +21,12 @@ class DashboardOperationButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = warning
-        ? DashboardButtonStyle.action.copyWith(
-            backgroundColor: WidgetStateProperty.resolveWith((states) =>
-                states.contains(WidgetState.disabled)
-                    ? _warningFill.withValues(alpha: 0.42)
-                    : _warningFill),
-            foregroundColor: WidgetStateProperty.resolveWith((states) =>
-                states.contains(WidgetState.disabled)
-                    ? Colors.white.withValues(alpha: 0.68)
-                    : Colors.white),
-          )
-        : DashboardButtonStyle.action;
-
-    return FilledButton.icon(
+    return AppActionButton(
+      variant: warning ? AppButtonVariant.caution : AppButtonVariant.primary,
       onPressed: enabled ? onTap : null,
-      style: style,
+      style: DashboardButtonStyle.action,
       icon: Icon(icon, size: DashboardButtonStyle.iconSize),
-      label: AdaptiveSingleLineText(label),
+      child: AdaptiveSingleLineText(label),
     );
   }
 }

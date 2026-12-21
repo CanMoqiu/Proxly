@@ -34,16 +34,21 @@ void main() {
       asset.lengthInBytes,
     );
     for (final port in [bundled.port, downloaded.port]) {
-      final request = await client
-          .getUrl(Uri.parse('http://127.0.0.1:$port${WebPanelFlagFont.path}'));
-      final response = await request.close();
-      expect(response.statusCode, 200);
-      expect(
-          response.headers.value(HttpHeaders.cacheControlHeader), 'no-store');
-      expect(response.headers.contentType?.mimeType, 'font/woff2');
-      final bytes = await response
-          .fold<List<int>>([], (buffer, chunk) => buffer..addAll(chunk));
-      expect(bytes, orderedEquals(expected));
+      for (final path in [
+        WebPanelFlagFont.path,
+        WebPanelFlagFont.bundledTwemojiPath
+      ]) {
+        final request =
+            await client.getUrl(Uri.parse('http://127.0.0.1:$port$path'));
+        final response = await request.close();
+        expect(response.statusCode, 200);
+        expect(
+            response.headers.value(HttpHeaders.cacheControlHeader), 'no-store');
+        expect(response.headers.contentType?.mimeType, 'font/woff2');
+        final bytes = await response
+            .fold<List<int>>([], (buffer, chunk) => buffer..addAll(chunk));
+        expect(bytes, orderedEquals(expected));
+      }
     }
     for (final server in [bundled, downloaded]) {
       final port = server == bundled ? bundled.port : downloaded.port;
