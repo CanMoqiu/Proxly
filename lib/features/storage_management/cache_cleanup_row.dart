@@ -25,15 +25,47 @@ class CacheCleanupRow extends StatefulWidget {
 class _CacheCleanupRowState extends State<CacheCleanupRow> {
   late Future<int?> _usage = widget.readUsage();
   bool _clearing = false;
+  StartupCacheMaintenance get _maintenance =>
+      widget.maintenance ?? StartupCacheMaintenance.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _maintenance.revision.addListener(_refresh);
+  }
+
+  @override
+  void didUpdateWidget(CacheCleanupRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.maintenance != widget.maintenance) {
+      (oldWidget.maintenance ?? StartupCacheMaintenance.instance)
+          .revision
+          .removeListener(_refresh);
+      _maintenance.revision.addListener(_refresh);
+      _usage = widget.readUsage();
+    }
+  }
+
+  void _refresh() {
+    if (_clearing) return;
+    final next = widget.readUsage();
+    setState(() {
+      _usage = next;
+    });
+  }
+
+  @override
+  void dispose() {
+    _maintenance.revision.removeListener(_refresh);
+    super.dispose();
+  }
 
   Future<void> _clear() async {
     if (_clearing) return;
     setState(() => _clearing = true);
     var success = false;
     try {
-      final maintenance =
-          widget.maintenance ?? StartupCacheMaintenance.instance;
-      await maintenance.clearManualCache();
+      await _maintenance.clearManualCache();
       success = true;
     } catch (_) {
       // Refresh the estimate even when only some cleanup operations succeed.

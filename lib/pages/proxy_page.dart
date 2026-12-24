@@ -1,3 +1,4 @@
+import 'package:proxly/core/files/transfer_cache.dart';
 import '../widgets/app_buttons.dart';
 import '../widgets/app_popup.dart';
 import '../l10n/app_locale.dart';
@@ -477,14 +478,16 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
           downloadedPath,
           controllerBridge: bridge,
         );
-        await fileServer.start();
+        await fileServer.start(
+            origin: widget.asTab ? PanelOrigin.proxy : PanelOrigin.console);
         serverPort = fileServer.port;
       } else {
         assetServer = AssetHttpServer(
           WebPanelService.builtinAssetPath,
           controllerBridge: bridge,
         );
-        await assetServer.start();
+        await assetServer.start(
+            origin: widget.asTab ? PanelOrigin.proxy : PanelOrigin.console);
         serverPort = assetServer.port;
       }
       await StartupCacheMaintenance.instance.prepareWebView();
@@ -976,17 +979,16 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
   /// Imports data only; a .js extension never grants permission to execute code.
   Future<void> _importZashboardConfig() async {
     final generation = _serverGeneration;
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['json', 'js'],
-      withReadStream: true,
-    );
-    if (result == null || result.files.isEmpty) return;
-
     String raw;
     Map<dynamic, dynamic> decoded;
     try {
-      final bytes = await _readBoundedConfigFile(result.files.first);
+      final bytes = await TransferCache.pick(
+          () => FilePicker.platform.pickFiles(
+              type: FileType.custom,
+              allowedExtensions: ['json', 'js'],
+              withReadStream: true),
+          _readBoundedConfigFile);
+      if (bytes == null) return;
       raw = const Utf8Codec().decode(bytes);
       final value = jsonDecode(raw);
       if (value is! Map) {

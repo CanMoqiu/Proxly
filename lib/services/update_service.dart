@@ -1,3 +1,4 @@
+import '../core/files/cache_guard.dart';
 import '../l10n/app_locale.dart';
 // lib/services/update_service.dart
 import 'dart:io';
@@ -111,20 +112,26 @@ class UpdateService {
   }
 
   Future<void> _cleanupIpaTemporaryFiles() async {
+    var failed = false;
     await for (final (stage, file) in _abandonedIpaStages()) {
-      if (_activeIpaStages.contains(stage.path) ||
-          FileSystemEntity.typeSync(stage.path, followLinks: false) !=
-              FileSystemEntityType.directory) {
-        continue;
+      try {
+        if (_activeIpaStages.contains(stage.path) ||
+            await FileSystemEntity.type(stage.path, followLinks: false) !=
+                FileSystemEntityType.directory) {
+          continue;
+        }
+        if (file != null &&
+            await FileSystemEntity.type(file.path, followLinks: false) ==
+                FileSystemEntityType.file) {
+          await file.delete();
+        }
+        // Never recursively remove unrelated data.
+        await stage.delete();
+      } on FileSystemException {
+        failed = true;
       }
-      if (file != null &&
-          FileSystemEntity.typeSync(file.path, followLinks: false) ==
-              FileSystemEntityType.file) {
-        file.deleteSync();
-      }
-      // Only delete empty directories; never recursively remove unrelated data.
-      if (stage.listSync(followLinks: false).isEmpty) stage.deleteSync();
     }
+    if (failed) throw StateError('Some IPA stages could not be removed');
   }
 
   Stream<(Directory, File?)> _abandonedIpaStages() async* {
@@ -151,6 +158,7 @@ class UpdateService {
 
   /// Measure the instant size without replacing a retryable installer.
   Future<int> cachedApkBytes() async {
+    if (!AppPlatform.isAndroid || _apkFiles.busy || _installerOpen) return 0;
     final directory = await _temporaryDirectory();
     final apk = File('${directory.path}/proxly_update.apk');
     final type = await FileSystemEntity.type(apk.path, followLinks: false);
@@ -165,7 +173,10 @@ class UpdateService {
   final Future<Directory> Function() _temporaryDirectory;
   final Future<Directory> Function() _documentsDirectory;
   final DateTime Function() _now;
-  Future<void>? _apkCleanup;
+  final _apkFiles = CacheGuard();
+  bool _installerOpen = false;
+
+  void installerReturned() => _installerOpen = false;
   Future<UpdateInfo?>? _updateCheck;
   int _generation = 0;
   static const _channelKey = 'update_channel';
@@ -195,34 +206,44 @@ class UpdateService {
   }
 
   /// Remove only our obsolete installer, never a newer APK awaiting installation.
-  Future<void> cleanupInstalledApk() => _apkCleanup ??= _cleanupInstalledApk();
-
-  Future<void> _cleanupInstalledApk() async {
-    if (!AppPlatform.supportsApkUpdates) return;
+  Future<void> cleanupInstalledApk() async {
+    if (!AppPlatform.isAndroid || _installerOpen) return;
     try {
-      final prefs = await SharedPreferences.getInstance()
-          .timeout(const Duration(seconds: 1));
-      final cachedTag = prefs.getString(_cachedTagKey);
-      if (cachedTag != null) {
-        final installed = await PackageInfo.fromPlatform()
+      await _apkFiles.clear(() async {
+        final prefs = await SharedPreferences.getInstance()
             .timeout(const Duration(seconds: 1));
-        final comparison = compareNumericVersions(cachedTag, installed.version);
-        if (comparison == null || comparison > 0) return;
-      }
-      final directory =
-          await _temporaryDirectory().timeout(const Duration(seconds: 1));
-      final path = '${directory.path}/proxly_update.apk';
-      final type = FileSystemEntity.typeSync(path, followLinks: false);
-      if (type == FileSystemEntityType.file) {
-        File(path).deleteSync();
-      } else if (type != FileSystemEntityType.notFound) {
-        return;
-      }
-      await prefs.remove(_cachedTagKey);
-      await prefs.remove(_cachedAssetKey);
+        final tag = prefs.getString(_cachedTagKey);
+        if (tag != null) {
+          final installed = await PackageInfo.fromPlatform()
+              .timeout(const Duration(seconds: 1));
+          final comparison = compareNumericVersions(tag, installed.version);
+          if (comparison == null || comparison > 0) return;
+        }
+        await _removeApk();
+      });
     } catch (_) {
-      // Cleanup must never prevent startup or remove a retryable update marker.
+      // Retry on the next update attempt.
     }
+  }
+
+  Future<void> clearCachedApk() async {
+    if (!AppPlatform.isAndroid || _installerOpen) return;
+    await _apkFiles.clear(_removeApk);
+  }
+
+  Future<void> _removeApk() async {
+    final directory =
+        await _temporaryDirectory().timeout(const Duration(seconds: 2));
+    final path = '${directory.path}/proxly_update.apk';
+    final type = await FileSystemEntity.type(path, followLinks: false);
+    if (type == FileSystemEntityType.file) {
+      await File(path).delete();
+    } else if (type != FileSystemEntityType.notFound) {
+      throw StateError('Unsafe installer path');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_cachedTagKey);
+    await prefs.remove(_cachedAssetKey);
   }
 
   /// Automatic checks honor skipped versions and use separate success and
@@ -469,6 +490,9 @@ class UpdateService {
     final prefs = await SharedPreferences.getInstance();
     final tempDir = await _temporaryDirectory();
     final file = File('${tempDir.path}/proxly_update.apk');
+    if (await FileSystemEntity.isLink(file.path)) {
+      throw StateError('Unsafe installer path');
+    }
     if (prefs.getString(_cachedTagKey) != tag ||
         prefs.getString(_cachedAssetKey) != url) {
       if (await file.exists()) await file.delete();
@@ -508,30 +532,33 @@ class UpdateService {
     if (!AppPlatform.supportsApkUpdates) {
       throw UnsupportedError('APK updates are only available on Android');
     }
-    // Finish startup cleanup before writing into the same installer cache path.
+    if (_apkFiles.busy || _installerOpen) throw StateError('Installer in use');
     await cleanupInstalledApk();
-    if (cancelled.value) throw const _CancelException();
-    final cached = await _getCachedApk(tag, url, expectedSha256);
-    if (cancelled.value) throw const _CancelException();
-    if (cached != null) {
-      onProgress(1.0);
-      return cached;
-    }
+    if (_apkFiles.busy || _installerOpen) throw StateError('Installer in use');
+    return _apkFiles.use(() async {
+      if (cancelled.value) throw const _CancelException();
+      final cached = await _getCachedApk(tag, url, expectedSha256);
+      if (cancelled.value) throw const _CancelException();
+      if (cached != null) {
+        onProgress(1.0);
+        return cached;
+      }
 
-    final tempDir = await _temporaryDirectory();
-    final file = File('${tempDir.path}/proxly_update.apk');
-    await _downloadPackage(
-      url,
-      file,
-      _UpdatePackage.apk,
-      expectedSha256,
-      onProgress,
-      cancelled,
-    );
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_cachedAssetKey, url);
-    await prefs.setString(_cachedTagKey, tag);
-    return file;
+      final tempDir = await _temporaryDirectory();
+      final file = File('${tempDir.path}/proxly_update.apk');
+      await _downloadPackage(
+        url,
+        file,
+        _UpdatePackage.apk,
+        expectedSha256,
+        onProgress,
+        cancelled,
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_cachedAssetKey, url);
+      await prefs.setString(_cachedTagKey, tag);
+      return file;
+    });
   }
 
   /// Save a checked IPA to the app's Downloads folder in iOS Files.
@@ -707,10 +734,18 @@ class UpdateService {
     if (!AppPlatform.supportsApkUpdates) {
       throw UnsupportedError('APK installation is only available on Android');
     }
-    final result = await OpenFile.open(file.path);
-    if (result.type != ResultType.done) {
-      throw Exception(tr('安装失败(${result.type.name}): ${result.message}'));
-    }
+    await _apkFiles.use(() async {
+      _installerOpen = true;
+      try {
+        final result = await OpenFile.open(file.path);
+        if (result.type != ResultType.done) {
+          throw Exception(tr('安装失败(${result.type.name}): ${result.message}'));
+        }
+      } catch (_) {
+        _installerOpen = false;
+        rethrow;
+      }
+    });
   }
 }
 

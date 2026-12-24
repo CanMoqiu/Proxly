@@ -84,6 +84,9 @@ class _MainShellState extends State<MainShell>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      UpdateService.instance.installerReturned();
+    }
     _resumeState.didChangeState(state);
     final elapsed = state == AppLifecycleState.resumed
         ? _resumeState.consumeBackgroundDuration()

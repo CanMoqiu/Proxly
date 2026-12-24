@@ -1,3 +1,4 @@
+import 'package:proxly/core/files/transfer_cache.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -78,18 +79,17 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
       }, '导出应用配置失败');
 
   Future<void> _import() => _run(_ConfigurationAction.load, () async {
-        final picked = await FilePicker.platform.pickFiles(
-          dialogTitle: tr('导入应用配置'),
-          type: FileType.custom,
-          allowedExtensions: const ['json'],
-          withData: false,
-          withReadStream: true,
-        );
-        if (!mounted || picked == null || picked.files.isEmpty) return;
-        final configuration = AppConfiguration.decode(
-          await _readFile(picked.files.single),
-        );
-        if (!mounted) return;
+        final bytes = await TransferCache.pick(
+            () => FilePicker.platform.pickFiles(
+                  dialogTitle: tr('导入应用配置'),
+                  type: FileType.custom,
+                  allowedExtensions: const ['json'],
+                  withData: false,
+                  withReadStream: true,
+                ),
+            _readFile);
+        if (!mounted || bytes == null) return;
+        final configuration = AppConfiguration.decode(bytes);
         final confirmed = await AppPopup.dialog<bool>(
           context: context,
           builder: (context) => AppDialog(

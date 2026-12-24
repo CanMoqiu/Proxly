@@ -25,7 +25,7 @@ void main() {
       initialize: () => startup.future,
       cacheMaintenance: StartupCacheMaintenance(
         cleanupApk: () async {},
-        cleanupPanel: () async {},
+        cleanupTransfers: () async {},
       ),
     ));
     expect(find.byType(Image), findsNothing);
@@ -50,7 +50,7 @@ void main() {
       initialize: () => startup.future,
       cacheMaintenance: StartupCacheMaintenance(
         cleanupApk: () async {},
-        cleanupPanel: () async {},
+        cleanupTransfers: () async {},
       ),
     ));
     expect(Theme.of(tester.element(find.text('Proxly'))).brightness,
@@ -68,7 +68,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final pending = Completer<void>();
     var started = false;
-    final maintenance = StartupCacheMaintenance(cleanupPanel: () {
+    final maintenance = StartupCacheMaintenance(cleanupTransfers: () {
       started = true;
       return pending.future;
     });

@@ -27,11 +27,13 @@ Files are limited to `5 MiB`, `2000` top-level keys, and `1 MiB` per serialized 
 
 When the controller is online and Home or Proxy is in the foreground, the app prepares Proxy first and continues with web Connections. On Android and iOS, after five minutes or more in the background, panels are rebuilt when they next need to appear.
 
-The embedded panels share one HTTP cache check. During initial WebView preparation, the app attempts cleanup if the version or build number has changed or seven days have passed since the last successful cleanup. Credentials, panel preferences, and installed assets are retained.
+Console, Proxy, and Connections each reuse their last loopback port. If a port is busy, the app binds and remembers a new one. Each session gets a fresh bridge credential.
+
+All three pages share the HTTP cache check. First use records the current versions. Cleanup runs when the app version, build number, or panel version changes. Site data that cannot be isolated by port is retained, along with cookies, panel preferences, and device credentials.
 
 ## Updates and storage
 
-Check, download, and install panel updates in Advanced options. SHA-256 and ZIP structure are verified before installation; failures retain the current panel. If download succeeded but activation failed, updating again retries activation only. An app update that changes the bundled panel version clears the downloaded older panel and uses the new bundled version.
+Check, download, and install panel updates in Advanced options. SHA-256 and ZIP structure are verified before installation; failures retain the current panel. If download succeeded but activation failed, updating again retries activation only. An app update that changes the bundled panel version activates the new bundled version. Use Clear cache in Advanced options to remove inactive versions.
 
 ## Asset maintenance
 

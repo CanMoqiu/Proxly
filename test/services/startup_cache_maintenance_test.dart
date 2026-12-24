@@ -32,7 +32,9 @@ class _WebPlatform extends InAppWebViewPlatform {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'http_cache_cleaned_version': '26.8.1+36',
+    });
     PackageInfo.setMockInitialValues(
         appName: 'Proxly',
         packageName: 'top.canmoqiu.proxly',
@@ -42,28 +44,75 @@ void main() {
   });
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
-  test('cache cleanup runs on upgrade or after a week, not every launch',
+  test('first use and old timestamps never cause a periodic purge', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    var calls = 0;
+    for (final initial in [
+      <String, Object>{},
+      {'http_cache_cleaned_version': '26.8.2+37', 'http_cache_cleaned_at': 1},
+    ]) {
+      SharedPreferences.setMockInitialValues(initial);
+      final maintenance = StartupCacheMaintenance(
+        cleanupTransfers: () async {},
+        clearHttpCache: () async {
+          calls++;
+        },
+      );
+      await maintenance.prepareWebView();
+      await maintenance.cleanFiles();
+      await maintenance.prepareWebView();
+      expect(calls, 0);
+    }
+  });
+
+  test('app, build and panel changes clear once, including in-process updates',
       () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     var calls = 0;
-    Future<void> run(DateTime date) => StartupCacheMaintenance(
-        now: date,
-        clearHttpCache: () async {
-          calls++;
-        }).prepareWebView();
-    await run(DateTime(2026, 11, 1));
-    await run(DateTime(2026, 11, 2));
+    final maintenance = StartupCacheMaintenance(clearHttpCache: () async {
+      calls++;
+    });
+    await maintenance.prepareWebView();
+    await maintenance.prepareWebView();
     expect(calls, 1);
-    await run(DateTime(2026, 11, 8));
-    expect(calls, 2);
     PackageInfo.setMockInitialValues(
         appName: 'Proxly',
         packageName: 'top.canmoqiu.proxly',
-        version: '26.8.3',
-        buildNumber: '37',
+        version: '26.8.2',
+        buildNumber: '38',
         buildSignature: '');
-    await run(DateTime(2026, 11, 8));
+    await maintenance.prepareWebView();
+    expect(calls, 2);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('webpanel_version', 'v4.0.0');
+    await maintenance.prepareWebView();
+    await maintenance.prepareWebView();
     expect(calls, 3);
+    await prefs.remove('webpanel_version');
+    await maintenance.prepareWebView();
+    expect(calls, 4);
+  });
+
+  test('install before first WebView clears once and preserves website state',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    SharedPreferences.setMockInitialValues({
+      'webpanel_version': 'v4.0.0',
+      'panel_previous_ports_proxy': <String>['51001'],
+      'webpanel_localstorage': '{"theme":"dark"}',
+    });
+    var calls = 0;
+    final maintenance = StartupCacheMaintenance(
+      clearHttpCache: () async {
+        calls++;
+      },
+    );
+    await maintenance.panelInstalled();
+    await maintenance.prepareWebView();
+    expect(calls, 1);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList('panel_previous_ports_proxy'), ['51001']);
+    expect(prefs.getString('webpanel_localstorage'), '{"theme":"dark"}');
   });
 
   test('failed HTTP cleanup is retried without clearing user preferences',
@@ -74,7 +123,7 @@ void main() {
     await StartupCacheMaintenance(
             clearHttpCache: () async => throw StateError('unavailable'))
         .prepareWebView();
-    expect(prefs.getInt('http_cache_cleaned_at'), isNull);
+    expect(prefs.getString('http_cache_cleaned_version'), '26.8.1+36');
     var retried = false;
     await StartupCacheMaintenance(clearHttpCache: () async {
       retried = true;
@@ -111,7 +160,7 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     var cacheCalls = 0;
     final maintenance = StartupCacheMaintenance(
-      cleanupApk: () async => throw StateError('unavailable'),
+      cleanupTransfers: () async => throw StateError('unavailable'),
       cleanupPanel: () async {},
       clearHttpCache: () async {
         cacheCalls++;
@@ -141,14 +190,13 @@ void main() {
     expect(cleared, 1);
   });
 
-  test('manual HTTP cleanup shares active work and updates the cleanup date',
+  test(
+      'manual HTTP cleanup shares active work and records the current versions',
       () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     final pending = Completer<void>();
     var calls = 0;
-    final now = DateTime(2026, 12, 19);
     final maintenance = StartupCacheMaintenance(
-      now: now,
       clearHttpCache: () {
         calls++;
         return pending.future;
@@ -162,22 +210,21 @@ void main() {
     await maintenance.prepareWebView();
     expect(calls, 1);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getInt('http_cache_cleaned_at'), now.millisecondsSinceEpoch);
+    expect(prefs.getString('http_cache_cleaned_version'),
+        startsWith('26.8.2+37|'));
   });
 
-  test(
-      'automatic preferences leave manual cleanup and old APK handling available',
-      () async {
+  test('automatic file maintenance only removes transient transfers', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     var apkCalls = 0;
-    var panelCalls = 0;
+    var transferCalls = 0;
     var webCalls = 0;
     final maintenance = StartupCacheMaintenance(
       cleanupApk: () async {
         apkCalls++;
       },
-      cleanupPanel: () async {
-        panelCalls++;
+      cleanupTransfers: () async {
+        transferCalls++;
       },
       clearHttpCache: () async {
         webCalls++;
@@ -187,12 +234,53 @@ void main() {
     await maintenance.setAutomaticTemporaryFileCleanup(false);
     await maintenance.cleanFiles();
     await maintenance.prepareWebView();
-    expect([apkCalls, panelCalls, webCalls], [1, 0, 0]);
+    expect([apkCalls, transferCalls, webCalls], [0, 0, 0]);
     await maintenance.clearPanelHttpCache();
     expect(webCalls, 1);
     await maintenance.setAutomaticTemporaryFileCleanup(true);
     await maintenance.cleanFiles();
-    expect([apkCalls, panelCalls, webCalls], [2, 1, 1]);
+    expect([apkCalls, transferCalls, webCalls], [0, 1, 1]);
+  });
+
+  test('manual and automatic jobs share work and recover after failure',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final pending = Completer<void>();
+    final started = Completer<void>();
+    var transfers = 0;
+    var attempts = 0;
+    var apks = 0;
+    var demos = 0;
+    final maintenance = StartupCacheMaintenance(
+      cleanupTransfers: () async {
+        if (++transfers == 1) started.complete();
+        await pending.future;
+      },
+      cleanupPanel: () {
+        if (++attempts == 1) throw StateError('panel');
+        return Future.value();
+      },
+      cleanupApk: () async {
+        apks++;
+      },
+      cleanupDemo: () async {
+        demos++;
+      },
+      clearHttpCache: () async {},
+    );
+    final automatic = maintenance.cleanFiles();
+    expect(maintenance.cleanFiles(), same(automatic));
+    await started.future;
+    expect([attempts, apks, demos], [0, 0, 0]);
+    final manual = maintenance.clearManualCache();
+    expect(maintenance.clearManualCache(), same(manual));
+    final failure = expectLater(manual, throwsStateError);
+    pending.complete();
+    await automatic;
+    await failure;
+    expect([transfers, attempts, apks, demos], [1, 1, 1, 1]);
+    await maintenance.clearManualCache();
+    expect([transfers, attempts, apks, demos], [2, 2, 2, 2]);
   });
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {

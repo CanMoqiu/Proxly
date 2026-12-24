@@ -10,6 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:proxly/core/files/transfer_cache.dart';
+import 'package:proxly/features/demo/demo_loader.dart';
 import 'package:proxly/features/storage_management/storage_usage.dart';
 import 'package:proxly/services/update_service.dart';
 import 'package:proxly/services/web_panel_service.dart';
@@ -65,7 +67,66 @@ void main() {
   final apkBytes = Uint8List(1024 * 1024 + 1)
     ..setRange(0, 4, [0x50, 0x4b, 0x03, 0x04]);
 
-  test('cache estimate includes panel staging and excludes the installer',
+  test('only known import copies, demo partials and HTTP files count',
+      () async {
+    final copy = File('${directory.path}/file_picker/1760000000000/file.json');
+    final keep = File('${directory.path}/file_picker/other/settings.json');
+    final http = File('${directory.path}/WebView/Default/HTTP Cache/data');
+    final storage =
+        File('${directory.path}/WebView/Default/Local Storage/data');
+    final demo = await DemoLoader.file;
+    final partial = File('${demo.path}.part');
+    for (final file in [copy, keep, http, storage, demo, partial]) {
+      await file.parent.create(recursive: true);
+      await file.writeAsString('abc');
+    }
+    expect(await CacheUsage.read(), 9);
+    await TransferCache.guard.use(() async {
+      await TransferCache.clear();
+      expect(await copy.exists(), isTrue);
+    });
+    await TransferCache.clear();
+    await DemoLoader.clearPartial();
+    expect(await CacheUsage.read(), 3);
+    expect(await copy.exists(), isFalse);
+    expect(await partial.exists(), isFalse);
+    for (final file in [keep, http, storage, demo]) {
+      expect(await file.readAsString(), 'abc');
+    }
+  });
+
+  test('manual cleanup protects live panel roots and arbitrary preferences',
+      () async {
+    final dir = await Directory('${directory.path}/zashboard/v3.20.0')
+        .create(recursive: true);
+    final file = await File('${dir.path}/index.html').writeAsString('index');
+    final server = FileHttpServer(dir.path);
+    await server.start();
+    addTearDown(server.close);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('webpanel_path', directory.path);
+    await WebPanelService.getInstalledPath();
+    await WebPanelService.cleanupTemporaryFiles();
+    expect(await file.exists(), isTrue);
+    await server.close();
+    await WebPanelService.cleanupTemporaryFiles();
+    expect(await file.exists(), isFalse);
+    expect(await directory.exists(), isTrue);
+  });
+
+  test('manual cleanup removes idle retryable APK and both markers', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('cached_apk_tag', 'v99.9.9');
+    await prefs.setString('cached_apk_url', 'url');
+    final file =
+        await File('${directory.path}/proxly_update.apk').writeAsString('apk');
+    await updates.clearCachedApk();
+    expect(await file.exists(), isFalse);
+    expect(prefs.containsKey('cached_apk_tag'), isFalse);
+    expect(prefs.containsKey('cached_apk_url'), isFalse);
+  });
+
+  test('cache estimate includes panel staging and the idle installer',
       () async {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -81,9 +142,9 @@ void main() {
     await archive.writeAsString('data');
     await File('${cache.path}/proxly_update.apk').writeAsString('cache');
     await File('${cache.path}/web-cache').writeAsString('web');
-    expect(await CacheUsage.read(), 4);
+    expect(await CacheUsage.read(), 9);
     await WebPanelService.cleanupTemporaryFiles();
-    expect(await CacheUsage.read(), 0);
+    expect(await CacheUsage.read(), 5);
     expect(await File('${cache.path}/web-cache').exists(), isTrue);
   });
 
@@ -133,6 +194,11 @@ void main() {
       final failure = expectLater(operation.timeout(const Duration(seconds: 3)),
           throwsA(allOf(isException, isNot(isA<TimeoutException>()))));
       await ready.future.timeout(const Duration(seconds: 2));
+      final active = File('${directory.path}/proxly_update.apk');
+      final existed = await active.exists();
+      expect(await updates.cachedApkBytes(), 0);
+      await updates.clearCachedApk();
+      expect(await active.exists(), existed);
       cancelled.value = true;
       await failure;
       expect(requests, 1);
@@ -364,7 +430,8 @@ void main() {
     });
   }
 
-  test('startup removes only abandoned download and staging paths', () async {
+  test('manual cleanup includes obsolete backups and protects active paths',
+      () async {
     final base = await Directory('${directory.path}/zashboard').create();
     final stage = await Directory('${base.path}/v3.30.0.staging').create();
     await File('${stage.path}/partial.js').writeAsString('partial');
@@ -376,12 +443,12 @@ void main() {
     final yaml = await File('${base.path}/keep.yaml').writeAsString('keep');
     final zip =
         await File('${base.path}/download.zip').writeAsString('partial');
-    expect(await WebPanelService.temporaryFilesSize(), 14);
+    expect(await WebPanelService.temporaryFilesSize(), 20);
     await WebPanelService.cleanupTemporaryFiles();
     expect(await WebPanelService.temporaryFilesSize(), 0);
     expect(await stage.exists(), isFalse);
     expect(await zip.exists(), isFalse);
-    expect(await keep.exists(), isTrue);
+    expect(await keep.exists(), isFalse);
     expect(await active.exists(), isTrue);
     expect(await yaml.readAsString(), 'keep');
   });

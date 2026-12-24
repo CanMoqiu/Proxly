@@ -60,7 +60,11 @@ With **Clear proxy logs before restart** enabled, a manual restart from **Runtim
 
 ## Clear cache
 
-The **Clear cache** row under **Settings → Advanced options** counts abandoned dashboard updates and iOS download staging files. The estimate excludes WebView cache sizes. Tap **Clear** to remove dashboard web cache and abandoned update files. The estimate refreshes after cleanup. Device settings, dashboard preferences, and complete installers are kept.
+The **Clear cache** row under **Settings → Advanced options** estimates the size of identifiable files. Only recognizable HTTP disk cache directories count toward the web estimate. Actual space reclaimed may differ.
+
+Proxly clears temporary import and export copies on startup and after at least five minutes in the background. HTTP cache cleanup runs automatically only when the app or panel version changes. **Clear** also removes idle Android updates (including installable APKs), incomplete iOS downloads, obsolete dashboard versions and staging files, and partial demo downloads. Cleared APKs must be downloaded again before installation.
+
+Active files, saved IPAs, user exports, installed demo data, the current dashboard, site preferences, and device settings are preserved.
 
 ## Adapter support
 

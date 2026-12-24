@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../l10n/app_locale.dart';
 import 'app_platform.dart';
 import 'app_restart_service.dart';
+import 'startup_cache_maintenance.dart';
 import 'version_comparator.dart';
 import 'web_panel_service.dart';
 
@@ -126,6 +127,7 @@ class WebPanelUpdateSession extends ChangeNotifier {
         });
         installedVersion = info.tag;
         _pendingActivation = true;
+        await StartupCacheMaintenance.instance.panelInstalled();
       }
       phase = WebPanelUpdatePhase.activating;
       progress = 1;

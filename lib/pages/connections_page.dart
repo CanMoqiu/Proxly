@@ -353,7 +353,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
           downloadedPath,
           controllerBridge: bridge,
         );
-        await fileServer.start();
+        await fileServer.start(origin: PanelOrigin.connections);
         serverPort = fileServer.port;
       } else {
         // Use an isolated origin so this WebView cannot mutate ProxyPage state.
@@ -361,7 +361,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
           WebPanelService.builtinAssetPath,
           controllerBridge: bridge,
         );
-        await assetServer.start();
+        await assetServer.start(origin: PanelOrigin.connections);
         serverPort = assetServer.port;
       }
       await StartupCacheMaintenance.instance.prepareWebView();

@@ -238,7 +238,7 @@ class WebPanelService {
 
     final lastBuiltinVersion = prefs.getString(_prefLastBuiltinVersion);
     if (lastBuiltinVersion != builtinVersion) {
-      await _clearInstalledPanel(prefs, path);
+      await _clearInstalledPanel(prefs);
       await prefs.setString(_prefLastBuiltinVersion, builtinVersion);
       return null;
     }
@@ -246,23 +246,17 @@ class WebPanelService {
     if (path != null && Directory(path).existsSync()) {
       if (_compareVersionTags(version, builtinVersion) >= 0) return path;
 
-      await _clearInstalledPanel(prefs, path);
+      await _clearInstalledPanel(prefs);
     }
     return null;
   }
 
   static Future<void> _clearInstalledPanel(
     SharedPreferences prefs,
-    String? path,
   ) async {
     await prefs.remove(_prefPath);
     await prefs.remove(_prefVersion);
-    if (path == null) return;
-    try {
-      await Directory(path).delete(recursive: true);
-    } catch (_) {
-      // Cache cleanup is best-effort; falling back to bundled assets matters most.
-    }
+    // Reclaim obsolete directories during manual cleanup, never by a stored path.
   }
 
   static Future<String> getActiveVersion() async {
@@ -332,7 +326,13 @@ class WebPanelService {
     WebPanelVersionInfo info,
     void Function(double progress) onProgress,
   ) async {
-    await _cleanup;
+    while (_cleanup != null) {
+      try {
+        await _cleanup;
+      } catch (_) {
+        // Installation checks its own target paths independently.
+      }
+    }
     if (_installing) throw StateError('Panel installation is already running');
     _installing = true;
     try {
@@ -381,29 +381,38 @@ class WebPanelService {
     }
   }
 
-  /// Clean only abandoned temporary names under the app-owned panel directory.
+  static final _versionDirectory = RegExp(r'^[vV]?\d+(?:\.\d+)+$');
+  static final _serving = <String, int>{};
+
+  static String _key(String path) =>
+      Platform.isWindows ? path.toLowerCase() : path;
+
   static Future<void> cleanupTemporaryFiles() {
-    if (_installing) {
-      return Future.error(StateError('Panel installation is already running'));
-    }
-    return _cleanup ??=
-        _cleanupTemporaryFiles().whenComplete(() => _cleanup = null);
+    if (_installing) return Future.value();
+    return _cleanup ??= _sweep().whenComplete(() => _cleanup = null);
   }
 
-  static Future<void> _cleanupTemporaryFiles() async {
+  static Future<void> _sweep() async {
+    var failed = false;
     await for (final entry in _temporaryFiles()) {
-      if (_installing) return;
-      final type = FileSystemEntity.typeSync(entry.path, followLinks: false);
-      if (type == FileSystemEntityType.file && entry is File) {
-        entry.deleteSync();
-      } else if (type == FileSystemEntityType.directory && entry is Directory) {
-        entry.deleteSync(recursive: true);
+      try {
+        final type =
+            await FileSystemEntity.type(entry.path, followLinks: false);
+        if (entry is File && type == FileSystemEntityType.file) {
+          await entry.delete();
+        } else if (entry is Directory &&
+            type == FileSystemEntityType.directory) {
+          final key = _key(await entry.resolveSymbolicLinks());
+          if (!_serving.containsKey(key)) await entry.delete(recursive: true);
+        }
+      } on FileSystemException {
+        failed = true;
       }
     }
+    if (failed) throw StateError('Some panel files could not be removed');
   }
 
-  static Future<int?> temporaryFilesSize() async {
-    if (_installing) return null;
+  static Future<int> temporaryFilesSize() async {
     var bytes = 0;
     await for (final entry in _temporaryFiles()) {
       if (entry is File) {
@@ -415,7 +424,7 @@ class WebPanelService {
         }
       }
     }
-    return _installing ? null : bytes;
+    return _installing ? 0 : bytes;
   }
 
   static Stream<FileSystemEntity> _temporaryFiles() async* {
@@ -427,38 +436,42 @@ class WebPanelService {
     if (rootType != FileSystemEntityType.directory) {
       throw StateError('The panel directory is unavailable');
     }
-    final root = await base.resolveSymbolicLinks();
+    final root = _key(await base.resolveSymbolicLinks());
     final prefs = await SharedPreferences.getInstance();
     final active = prefs.getString(_prefPath);
-    String? resolvedActive;
+    final protected = <String>{};
     if (active != null) {
-      try {
-        resolvedActive = await Directory(active).resolveSymbolicLinks();
-      } catch (_) {
-        // An unreadable active path is not a safe cleanup boundary.
-        throw StateError('The active panel directory could not be resolved');
+      protected.add(
+          _key(Directory(active).absolute.uri.normalizePath().toFilePath()));
+      if (await Directory(active).exists()) {
+        protected.add(_key(await Directory(active).resolveSymbolicLinks()));
       }
     }
     await for (final entry in base.list(followLinks: false)) {
       if (_installing) return;
-      final name =
-          entry.uri.pathSegments.where((value) => value.isNotEmpty).last;
-      final temporary = name == 'download.zip' ||
-          RegExp(r'^v?\d+(?:\.\d+)+\.staging$').hasMatch(name);
-      if (!temporary || entry.path == active || entry is Link) continue;
-      final resolved = await entry.resolveSymbolicLinks();
-      final normalized = Platform.isWindows ? resolved.toLowerCase() : resolved;
-      final protected =
-          Platform.isWindows ? resolvedActive?.toLowerCase() : resolvedActive;
-      if (protected != null &&
-          (protected == normalized ||
-              protected.startsWith('$normalized${Platform.pathSeparator}'))) {
+      final name = entry.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+      if (entry is File && name == 'download.zip') {
+        yield entry;
         continue;
       }
-      if (!resolved.startsWith('$root${Platform.pathSeparator}')) continue;
-      if (entry is File || entry is Directory && name.endsWith('.staging')) {
-        yield entry;
+      if (entry is! Directory) continue;
+      final version = name.replaceFirst(RegExp(r'\.(staging|backup)$'), '');
+      if (!_versionDirectory.hasMatch(version)) continue;
+      final path = _key(await entry.resolveSymbolicLinks());
+      if (!path.startsWith('$root${Platform.pathSeparator}')) continue;
+      if (_serving.containsKey(path) ||
+          protected.any((p) =>
+              p == path || p.startsWith('$path${Platform.pathSeparator}'))) {
+        continue;
       }
+      // Keep the only recovery copy after an interrupted directory swap.
+      final target = Directory.fromUri(base.uri.resolve(version));
+      if (name.endsWith('.backup') &&
+          protected.contains(_key(target.absolute.path)) &&
+          !await target.exists()) {
+        continue;
+      }
+      yield entry;
     }
   }
 
@@ -466,17 +479,27 @@ class WebPanelService {
     WebPanelVersionInfo info,
     void Function(double progress) onProgress,
   ) async {
-    if (NumericVersion.tryParse(info.tag) == null) {
+    if (!_versionDirectory.hasMatch(info.tag) ||
+        NumericVersion.tryParse(info.tag) == null) {
       throw FormatException(tr('版本格式异常'));
     }
     final appDir = await getApplicationSupportDirectory();
     final baseDir = Directory('${appDir.path}/zashboard');
     await baseDir.create(recursive: true);
+    if (await FileSystemEntity.type(baseDir.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      throw StateError('Unsafe panel directory');
+    }
 
     final zipFile = File('${baseDir.path}/download.zip');
     final newDir = Directory('${baseDir.path}/${info.tag}');
     final stagingDir = Directory('${newDir.path}.staging');
     final backupDir = Directory('${newDir.path}.backup');
+    for (final entry in [zipFile, newDir, stagingDir, backupDir]) {
+      if (await FileSystemEntity.isLink(entry.path)) {
+        throw StateError('Unsafe panel path');
+      }
+    }
     var switched = false;
     var backedUpExisting = false;
 
@@ -512,22 +535,12 @@ class WebPanelService {
       }
 
       final prefs = await SharedPreferences.getInstance();
-      final oldPath = prefs.getString(_prefPath);
       await prefs.setString(_prefVersion, info.tag);
       await prefs.setString(_prefPath, newDir.path);
 
       if (backupDir.existsSync()) await backupDir.delete(recursive: true);
       backedUpExisting = false;
       switched = false;
-      if (oldPath != null && oldPath != newDir.path) {
-        try {
-          final oldDir = Directory(oldPath);
-          if (oldDir.existsSync()) await oldDir.delete(recursive: true);
-        } catch (_) {
-          // The new panel is active; stale-cache cleanup must not fail this update.
-        }
-      }
-
       onProgress(1.0);
     } catch (_) {
       // Clean up staging files if download or extraction fails.
@@ -932,6 +945,70 @@ class _NoRedirectWebSocketClient implements HttpClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// Persist only the loopback port. The bridge capability is new every session.
+enum PanelOrigin {
+  proxy,
+  connections,
+  console;
+
+  Future<HttpServer> bind() async {
+    final SharedPreferences prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+    } catch (_) {
+      return HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    }
+    final key = 'panel_port_$name';
+    final previous = prefs.getInt(key);
+    final reserved = {
+      for (final origin in values)
+        if (origin != this) prefs.getInt('panel_port_${origin.name}')
+    };
+    final address = InternetAddress.loopbackIPv4;
+    if (previous != null &&
+        previous >= 1024 &&
+        previous <= 65535 &&
+        !reserved.contains(previous)) {
+      try {
+        return await HttpServer.bind(address, previous);
+      } on SocketException {
+        // Another listener owns this port. Never send requests to it.
+      }
+    }
+    final skipped = <HttpServer>[];
+    late HttpServer server;
+    try {
+      server = await HttpServer.bind(address, 0);
+      while (reserved.contains(server.port)) {
+        skipped.add(server);
+        server = await HttpServer.bind(address, 0);
+      }
+    } finally {
+      for (final socket in skipped) {
+        await socket.close(force: true);
+      }
+    }
+    try {
+      if (await prefs.setInt(key, server.port) &&
+          previous != null &&
+          previous >= 1024 &&
+          previous <= 65535 &&
+          !reserved.contains(previous) &&
+          previous != server.port) {
+        // History alone cannot prove a WebView has released its storage.
+        final historyKey = 'panel_previous_ports_$name';
+        final history = prefs.getStringList(historyKey) ?? const <String>[];
+        final ports = {previous.toString(), ...history}
+          ..remove(server.port.toString());
+        await prefs.setStringList(historyKey, ports.take(16).toList());
+      }
+    } catch (_) {
+      // Persistence is optional when storage is unavailable.
+    }
+    return server;
+  }
+}
+
 /// Serves installed panel files to the local WebView.
 class FileHttpServer {
   HttpServer? _server;
@@ -939,12 +1016,24 @@ class FileHttpServer {
   final WebPanelControllerBridge? controllerBridge;
   int _port = 0;
 
+  String? _servingKey;
   FileHttpServer(this.rootPath, {this.controllerBridge});
 
   int get port => _port;
 
-  Future<void> start() async {
-    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  Future<void> start({PanelOrigin? origin}) async {
+    final key =
+        WebPanelService._key(await Directory(rootPath).resolveSymbolicLinks());
+    _servingKey = key;
+    WebPanelService._serving
+        .update(key, (count) => count + 1, ifAbsent: () => 1);
+    try {
+      _server = await (origin?.bind() ??
+          HttpServer.bind(InternetAddress.loopbackIPv4, 0));
+    } catch (_) {
+      await close();
+      rethrow;
+    }
     _port = _server!.port;
     _server!.listen(_handle);
   }
@@ -952,12 +1041,18 @@ class FileHttpServer {
   Future<void> close() async {
     await _server?.close(force: true);
     _server = null;
+    final key = _servingKey;
+    _servingKey = null;
+    if (key != null &&
+        WebPanelService._serving.update(key, (count) => count - 1) == 0) {
+      WebPanelService._serving.remove(key);
+    }
     controllerBridge?.close();
   }
 
   Future<void> _handle(HttpRequest request) async {
     if (await controllerBridge?.handle(request) == true) return;
-    // Local resources already exist on disk; random ports must not duplicate them.
+    // Local resources already exist on disk; do not duplicate them in HTTP caches.
     request.response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
     if (await WebPanelFlagFont.handle(request)) return;
     final root = await Directory(rootPath).resolveSymbolicLinks();
@@ -1037,7 +1132,7 @@ class FileHttpServer {
   }
 }
 
-/// Serves bundled Flutter assets from an isolated random localhost port.
+/// Serves bundled Flutter assets from an isolated localhost port.
 class AssetHttpServer {
   static const _entryAssetBudget = 4 * 1024 * 1024;
   static final _entryAssetLink = RegExp(
@@ -1056,7 +1151,7 @@ class AssetHttpServer {
 
   int get port => _port;
 
-  Future<void> start() async {
+  Future<void> start({PanelOrigin? origin}) async {
     if (rootPath == WebPanelService.builtinAssetPath) {
       if (_bundledEntryAssets == null) {
         await (_entryPreload ??= _preloadBundledAssets().then((assets) {
@@ -1066,7 +1161,8 @@ class AssetHttpServer {
       }
       _entryAssets = _bundledEntryAssets!;
     }
-    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server = await (origin?.bind() ??
+        HttpServer.bind(InternetAddress.loopbackIPv4, 0));
     _port = _server!.port;
     _server!.listen(_handle);
   }

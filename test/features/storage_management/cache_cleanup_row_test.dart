@@ -26,6 +26,8 @@ void main() {
     var clearedIpaStaging = false;
     var reads = 0;
     final maintenance = StartupCacheMaintenance(
+      cleanupDemo: () async {},
+      cleanupTransfers: () async {},
       clearHttpCache: () => pending.future,
       cleanupPanel: () async {
         clearedPanel = true;
@@ -46,7 +48,8 @@ void main() {
     await tester.pumpAndSettle();
 
     final clear = find.widgetWithText(AppActionButton, '清理');
-    expect(tester.widget<AppActionButton>(clear).variant, AppButtonVariant.text);
+    expect(
+        tester.widget<AppActionButton>(clear).variant, AppButtonVariant.text);
     final size = find.text('约 2.0KB');
     expect(tester.getRect(find.text('清理缓存')).right,
         lessThan(tester.getRect(size).left));
@@ -65,5 +68,11 @@ void main() {
     expect(clearedIpaStaging, isTrue);
     expect(reads, 2);
     expect(find.text('约 0B'), findsOneWidget);
+    await maintenance.cleanFiles();
+    await tester.pumpAndSettle();
+    expect(reads, 3);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await maintenance.cleanFiles();
+    expect(reads, 3);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }

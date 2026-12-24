@@ -1,3 +1,4 @@
+import 'package:proxly/core/files/transfer_cache.dart';
 import 'app_buttons.dart';
 import 'app_popup.dart';
 import 'dart:convert';
@@ -49,21 +50,22 @@ class YamlFileActions {
   }
 
   Future<ClashConfigFile?> upload(BuildContext context) async {
-    final result = await FilePicker.platform.pickFiles(
-        type: FileType.any,
-        withData: false,
-        withReadStream: true,
-        dialogTitle: tr('选择 YAML 配置文件'));
-    if (!context.mounted || result == null || result.files.isEmpty) return null;
-    final picked = result.files.first;
-    if (!ClashConfigFileService.isYamlPath(picked.name)) {
-      throw const FormatException('请选择 .yaml 或 .yml 文件');
-    }
-    final bytes = await readPickedFileBytes(picked);
-    if (!context.mounted) return null;
+    final result = await TransferCache.pick(
+        () => FilePicker.platform.pickFiles(
+            type: FileType.any,
+            withData: false,
+            withReadStream: true,
+            dialogTitle: tr('选择 YAML 配置文件')), (picked) async {
+      if (!ClashConfigFileService.isYamlPath(picked.name)) {
+        throw const FormatException('请选择 .yaml 或 .yml 文件');
+      }
+      return (picked.name, await readPickedFileBytes(picked));
+    });
+    if (!context.mounted || result == null) return null;
+    final (originalName, bytes) = result;
     final name = await AppPopup.dialog<String>(
         context: context,
-        builder: (_) => YamlUploadFileNameDialog(initialValue: picked.name));
+        builder: (_) => YamlUploadFileNameDialog(initialValue: originalName));
     if (!context.mounted || name == null) return null;
     final path = ClashConfigFileService.uploadPathForFileName(name,
         tool: await ConnectionSettingsStore.instance.loadRouterTool());
