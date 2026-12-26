@@ -14,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'connection_settings_store.dart';
 import 'package:archive/archive.dart';
 
+import '../features/web_panel/geoip_cache.dart';
 import 'version_comparator.dart';
 import 'web_panel_flag_font.dart';
 import 'controller_connection_state.dart';
@@ -644,6 +645,12 @@ class WebPanelControllerBridge {
     }
 
     final relativePath = request.uri.path.substring(secondaryPath.length);
+    const geo = '/__proxly_geoip/';
+    if (relativePath.startsWith(geo)) {
+      await GeoIpCache.instance
+          .serve(request, relativePath.substring(geo.length));
+      return true;
+    }
     final upstreamPath = relativePath.isEmpty ? '/' : relativePath;
     final observation = _observation();
     try {
@@ -1087,7 +1094,13 @@ class FileHttpServer {
       request.response.headers
           .set(HttpHeaders.contentTypeHeader, _contentType(relativePath));
       request.response.headers.set('Access-Control-Allow-Origin', '*');
-      await request.response.addStream(File(resolvedFile).openRead());
+      final resource = File(resolvedFile);
+      if (relativePath == GeoIpCache.module &&
+          await resource.length() == GeoIpCache.moduleSize) {
+        request.response.add(GeoIpCache.adapt(await resource.readAsBytes()));
+      } else {
+        await request.response.addStream(resource.openRead());
+      }
     } else {
       // Return index.html for SPA routes without a matching static file.
       final index = File('$root${Platform.pathSeparator}index.html');
@@ -1251,10 +1264,10 @@ class AssetHttpServer {
       request.response.headers
           .set(HttpHeaders.contentTypeHeader, _contentType(relativePath));
       request.response.headers.set('Access-Control-Allow-Origin', '*');
-      request.response.add(data.buffer.asUint8List(
-        data.offsetInBytes,
-        data.lengthInBytes,
-      ));
+      final bytes =
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      request.response.add(
+          relativePath == GeoIpCache.module ? GeoIpCache.adapt(bytes) : bytes);
       return true;
     } catch (_) {
       return false;

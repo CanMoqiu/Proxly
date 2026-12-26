@@ -8,12 +8,14 @@ import '../../services/app_platform.dart';
 import '../../services/update_service.dart';
 import '../../services/web_panel_service.dart';
 import '../demo/demo_loader.dart';
+import '../web_panel/geoip_cache.dart';
 
 abstract final class CacheUsage {
   static Future<int?> read() async {
     final sources = [
       WebPanelService.temporaryFilesSize,
       DemoLoader.partialBytes,
+      GeoIpCache.instance.size,
       TransferCache.scan,
       webCacheBytes,
       if (AppPlatform.isAndroid) UpdateService.instance.cachedApkBytes,

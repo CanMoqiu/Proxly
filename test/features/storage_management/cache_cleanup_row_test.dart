@@ -26,6 +26,7 @@ void main() {
     var clearedIpaStaging = false;
     var reads = 0;
     final maintenance = StartupCacheMaintenance(
+      cleanupPanelData: () async {},
       cleanupDemo: () async {},
       cleanupTransfers: () async {},
       clearHttpCache: () => pending.future,

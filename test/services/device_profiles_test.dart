@@ -93,6 +93,39 @@ void main() {
         secrets.values.any((value) => value.contains('office-token')), isFalse);
   });
 
+  test('deletion removes only matching layouts and snapshots after commit',
+      () async {
+    await store.initializeProfiles();
+    final other = await addOther();
+    final prefs = await SharedPreferences.getInstance();
+    const bases = [
+      'webpanel_localstorage',
+      'webpanel_connection_content_phone_v1',
+      'webpanel_connection_content_tablet_v1'
+    ];
+    for (final key in bases) {
+      await prefs.setString(key, 'legacy');
+      await prefs.setString('$key-${other.id}', 'other');
+      await prefs.setString('$key-unknown', 'keep');
+    }
+    await store.clearOrphanPanelData();
+    await expectLater(store.deleteDevice('legacy'), throwsStateError);
+    expect(prefs.getString('webpanel_localstorage-${other.id}'), 'other');
+    await store.deleteDevice(other.id);
+    for (final key in bases) {
+      expect(prefs.containsKey('$key-${other.id}'), isFalse);
+      expect(prefs.getString(key), 'legacy');
+    }
+    await prefs.setString('webpanel_localstorage-${other.id}', 'old');
+    await store.clearOrphanPanelData();
+    expect(prefs.containsKey('webpanel_localstorage-${other.id}'), isFalse);
+    await store.clearConnectionData();
+    for (final key in bases) {
+      expect(prefs.containsKey(key), isFalse);
+      expect(prefs.getString('$key-unknown'), 'keep');
+    }
+  });
+
   test('failed secure migration retains the usable legacy record for retry',
       () async {
     failWrites = true;

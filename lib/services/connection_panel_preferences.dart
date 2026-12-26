@@ -92,6 +92,16 @@ class ConnectionPanelPreferences {
     return deviceId == null || deviceId == 'legacy' ? key : '$key-$deviceId';
   }
 
+  Future<void> discard(SharedPreferences prefs, String deviceId) async {
+    await _pending;
+    for (final tablet in [false, true]) {
+      final key = _storageKey(tablet, deviceId);
+      if (prefs.containsKey(key) && !await prefs.remove(key)) {
+        throw StateError('Could not remove panel layout');
+      }
+    }
+  }
+
   Future<Map<String, String>> load({
     required bool tablet,
     String? deviceId,

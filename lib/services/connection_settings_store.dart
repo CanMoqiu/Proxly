@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app_secure_storage.dart';
 import 'app_platform.dart';
 import 'clash_host_validator.dart';
+import 'connection_panel_preferences.dart';
+import 'zashboard_settings_import_service.dart';
 import 'router_tool.dart';
 
 part 'connection_profiles.dart';
@@ -519,6 +521,59 @@ class ConnectionSettingsStore extends ChangeNotifier {
         });
       });
 
+  Future<void> _discardPanelData(SharedPreferences prefs, String id) async {
+    final key = ZashboardSettingsImportService.storageKeyFor(id);
+    await Future.wait([
+      ConnectionPanelPreferences.instance.discard(prefs, id),
+      if (prefs.containsKey(key))
+        prefs.remove(key).then((ok) {
+          if (!ok) throw StateError('Could not remove panel snapshot');
+        }),
+    ]);
+  }
+
+  // Reconcile only keys issued by Proxly against a committed device catalog.
+  Future<void> clearOrphanPanelData() => _serializeControllerWrite(() async {
+        final prefs = await SharedPreferences.getInstance();
+        final catalog = _DeviceCatalog.read(prefs);
+        if (catalog == null) return;
+        final ids = <String>{};
+        for (final prefix in [
+          ZashboardSettingsImportService.preferenceKey,
+          ConnectionPanelPreferences.phoneKey,
+          ConnectionPanelPreferences.tabletKey,
+        ]) {
+          for (final key in prefs.getKeys()) {
+            if (key == prefix) ids.add('legacy');
+            if (!key.startsWith('$prefix-')) continue;
+            final id = key.substring(prefix.length + 1);
+            if (id == DemoLoader.id || RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
+              ids.add(id);
+            }
+          }
+        }
+        for (final id in ids) {
+          if (catalog.find(id) == null) await _discardPanelData(prefs, id);
+        }
+      });
+
+  Future<void> _releaseDevice(
+      SharedPreferences prefs, DeviceProfile device) async {
+    try {
+      if (device.isDemo) {
+        await DemoLoader.uninstall();
+      } else {
+        await _discardCredential(device.credentialsKey);
+      }
+    } finally {
+      try {
+        await _discardPanelData(prefs, device.id);
+      } catch (_) {
+        // The catalog is committed. Manual cleanup retries orphaned keys.
+      }
+    }
+  }
+
   Future<void> deleteDevice(String id) => _serializeControllerWrite(() async {
         final prefs = await SharedPreferences.getInstance();
         final catalog = await _initializeProfiles(prefs);
@@ -528,7 +583,7 @@ class ConnectionSettingsStore extends ChangeNotifier {
               await const _DeviceCatalog([], null).write(prefs);
               activeDevice = null;
               _notify(ConnectionSettingsChange.reset);
-              await DemoLoader.uninstall();
+              await _releaseDevice(prefs, catalog.active!);
             });
             return;
           }
@@ -541,11 +596,7 @@ class ConnectionSettingsStore extends ChangeNotifier {
           catalog.activeId,
         ).write(prefs);
         _temporaryBackendSelections.remove(id);
-        if (device.isDemo) {
-          await DemoLoader.uninstall();
-        } else {
-          await _discardCredential(device.credentialsKey);
-        }
+        await _releaseDevice(prefs, device);
         profilesChanged.value++;
       });
 
@@ -917,17 +968,14 @@ class ConnectionSettingsStore extends ChangeNotifier {
             activeDevice = null;
             expireTemporaryBackendSelections();
             for (final device in catalog.devices) {
-              if (device.isDemo) {
-                await DemoLoader.uninstall();
-                continue;
-              }
-              await _discardCredential(device.credentialsKey);
+              await _releaseDevice(prefs, device);
             }
             _notify(ConnectionSettingsChange.reset);
             profilesChanged.value++;
           });
           return;
         }
+        await _discardPanelData(prefs, 'legacy');
         await prefs.remove('clash_host');
         await prefs.remove('ssh_port');
         await prefs.remove('router_tool');

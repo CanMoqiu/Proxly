@@ -31,6 +31,10 @@ Console, Proxy, and Connections each reuse their last loopback port. If a port i
 
 All three pages share the HTTP cache check. First use records the current versions. Cleanup runs when the app version, build number, or panel version changes. Site data that cannot be isolated by port is retained, along with cookies, panel preferences, and device credentials.
 
+Manual cleanup checks only recorded former ports that the app can bind exclusively. After verifying the local address and Proxly session marker, it removes dashboard cache entries, stale connection metadata and recognized GeoIP data for that origin. Active, busy and unverified origins are preserved.
+
+For connection lookups, the bundled panel shares the default country and ASN databases across pages on demand. Files are refreshed on next use after 30 days. A failed refresh can reuse a valid old copy. Custom sources and the globe view keep their upstream behavior.
+
 ## Updates and storage
 
 Check, download, and install panel updates in Advanced options. SHA-256 and ZIP structure are verified before installation; failures retain the current panel. If download succeeded but activation failed, updating again retries activation only. An app update that changes the bundled panel version activates the new bundled version. Use Clear cache in Advanced options to remove inactive versions.
@@ -45,6 +49,8 @@ Check, download, and install panel updates in Advanced options. SHA-256 and ZIP 
 | SHA-256 | `1f91c014e61e768240a86ad0a9bd565b247ec5a0e26b125fb5d19076682905b7` |
 
 Keep upstream distribution assets and the MIT license in `assets/web_panel/`. The local server answers the bundled panel's original Twemoji flag-font request with the identical `ProxlyFlags.woff2` file so the package carries a single copy. Adapt theme, authentication, navigation, fonts, and device layout through app-side scripts. See [bundled fonts](../assets/fonts/README.en.md) for flag-font provenance.
+
+The server adapts the connection lookup module only when its filename and SHA-256 match, keeping upstream files intact. On upgrades, review the module interface and digest and run `test/features/web_panel/panel_cache_test.dart`. Unknown modules retain their upstream behavior.
 
 Preserve these constraints:
 

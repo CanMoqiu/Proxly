@@ -5,6 +5,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/files/transfer_cache.dart';
 import '../features/demo/demo_loader.dart';
+import '../features/web_panel/geoip_cache.dart';
+import '../features/web_panel/retired_panel_cache.dart';
+import 'connection_settings_store.dart';
 import 'app_platform.dart';
 import 'update_service.dart';
 import 'web_panel_service.dart';
@@ -17,11 +20,13 @@ class StartupCacheMaintenance {
     Future<void> Function()? cleanupDemo,
     Future<void> Function()? clearHttpCache,
     Future<void> Function()? cleanupPanel,
+    Future<void> Function()? cleanupPanelData,
     Future<void> Function()? cleanupIpaStaging,
   })  : _cleanupApk = cleanupApk ?? UpdateService.instance.clearCachedApk,
         _cleanupTransfers = cleanupTransfers ?? TransferCache.clear,
         _cleanupDemo = cleanupDemo ?? DemoLoader.clearPartial,
         _clearCache = clearHttpCache ?? _clearHttpCache,
+        _cleanupPanelData = cleanupPanelData ?? _clearPanelData,
         _cleanupPanel = cleanupPanel ?? WebPanelService.cleanupTemporaryFiles,
         _cleanupIpaStaging = cleanupIpaStaging ??
             UpdateService.instance.cleanupIpaTemporaryFiles;
@@ -38,6 +43,7 @@ class StartupCacheMaintenance {
   Future<void>? _automatic;
   Future<void>? _transfers;
   final Future<void> Function() _clearCache;
+  final Future<void> Function() _cleanupPanelData;
   final Future<void> Function() _cleanupPanel;
   final Future<void> Function() _cleanupIpaStaging;
   static const _versionKey = 'http_cache_cleaned_version';
@@ -79,10 +85,19 @@ class StartupCacheMaintenance {
         revision.value++;
       });
 
+  static Future<void> _clearPanelData() async {
+    await Future.wait([
+      GeoIpCache.instance.clear(),
+      RetiredPanelCache.clear(),
+      ConnectionSettingsStore.instance.clearOrphanPanelData(),
+    ]);
+  }
+
   Future<void> _clearAll() async {
     final actions = [
       clearPanelHttpCache,
       _cleanupPanel,
+      _cleanupPanelData,
       _cleanupDemo,
       _clearTransfers,
       if (AppPlatform.isAndroid) _cleanupApk,

@@ -251,6 +251,7 @@ void main() {
     var attempts = 0;
     var apks = 0;
     var demos = 0;
+    var panelData = 0;
     final maintenance = StartupCacheMaintenance(
       cleanupTransfers: () async {
         if (++transfers == 1) started.complete();
@@ -263,6 +264,9 @@ void main() {
       cleanupApk: () async {
         apks++;
       },
+      cleanupPanelData: () async {
+        panelData++;
+      },
       cleanupDemo: () async {
         demos++;
       },
@@ -271,7 +275,7 @@ void main() {
     final automatic = maintenance.cleanFiles();
     expect(maintenance.cleanFiles(), same(automatic));
     await started.future;
-    expect([attempts, apks, demos], [0, 0, 0]);
+    expect([attempts, apks, demos, panelData], [0, 0, 0, 0]);
     final manual = maintenance.clearManualCache();
     expect(maintenance.clearManualCache(), same(manual));
     final failure = expectLater(manual, throwsStateError);
@@ -280,7 +284,7 @@ void main() {
     await failure;
     expect([transfers, attempts, apks, demos], [1, 1, 1, 1]);
     await maintenance.clearManualCache();
-    expect([transfers, attempts, apks, demos], [2, 2, 2, 2]);
+    expect([transfers, attempts, apks, demos, panelData], [2, 2, 2, 2, 2]);
   });
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {

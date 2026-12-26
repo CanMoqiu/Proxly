@@ -64,6 +64,8 @@ The **Clear cache** row under **Settings → Advanced options** estimates the si
 
 Proxly clears temporary import and export copies on startup and after at least five minutes in the background. HTTP cache cleanup runs automatically only when the app or panel version changes. **Clear** also removes idle Android updates (including installable APKs), incomplete iOS downloads, obsolete dashboard versions and staging files, and partial demo downloads. Cleared APKs must be downloaded again before installation.
 
+Manual cleanup also removes idle shared GeoIP databases, verified former panel caches, and leftover panel settings for deleted devices. Only the shared database files among these contribute to the estimate. Deleting a device removes its panel snapshot and both phone and tablet connection layouts.
+
 Active files, saved IPAs, user exports, installed demo data, the current dashboard, site preferences, and device settings are preserved.
 
 ## Adapter support
