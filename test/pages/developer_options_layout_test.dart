@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:proxly/l10n/app_locale.dart';
+import 'package:proxly/theme/app_theme.dart';
 import 'package:proxly/pages/developer_options_page.dart';
 import 'package:proxly/services/openclash_restart_coordinator.dart';
 import 'package:proxly/services/optional_settings_visibility.dart';
@@ -46,8 +47,8 @@ void main() {
     expect(find.text('导入应用配置'), findsOneWidget);
     expect(find.text('导出应用配置'), findsOneWidget);
     for (final (title, icon) in [
-      ('导入应用配置', Icons.file_open_outlined),
-      ('导出应用配置', Icons.outbox_rounded),
+      ('导入应用配置', 'configuration_import_icon'),
+      ('导出应用配置', 'configuration_export_icon'),
     ]) {
       final tile = find.ancestor(
         of: find.text(title),
@@ -55,7 +56,7 @@ void main() {
       );
       expect(tester.getSize(tile).height, 64);
       expect(
-        find.descendant(of: tile, matching: find.byIcon(icon)),
+        find.descendant(of: tile, matching: find.byKey(ValueKey(icon))),
         findsOneWidget,
       );
     }
@@ -69,6 +70,19 @@ void main() {
     expect(cardFor('导入应用配置'), same(cardFor('导出应用配置')));
     expect(cardFor('导入应用配置'), isNot(same(cardFor('应用语言'))));
 
+    for (final (title, row) in [
+      ('通用设置', '应用语言'),
+      ('面板设置', '代理与连接面板'),
+      ('运行设置', '重启前清空代理日志'),
+      ('配置管理', '导入应用配置'),
+    ]) {
+      final heading = find.text(title);
+      expect(heading, findsOneWidget);
+      expect(tester.getBottomLeft(heading).dy,
+          lessThan(tester.getTopLeft(find.byWidget(cardFor(row))).dy));
+    }
+    expect(cardFor('代理与连接面板'), same(cardFor('Zashboard 面板更新')));
+    expect(cardFor('应用语言'), isNot(same(cardFor('代理与连接面板'))));
     final consoleY = tester.getTopLeft(find.text('显示控制台按钮')).dy;
     final languageY = tester.getTopLeft(find.text('应用语言')).dy;
     final panelUpdateY = tester.getTopLeft(find.text('Zashboard 面板更新')).dy;
@@ -81,6 +95,8 @@ void main() {
     expect(logY, greaterThan(consoleY));
     expect(logY, lessThan(tester.getTopLeft(find.text('SSH 设备信任')).dy));
     expect(tester.widget<Switch>(logSwitch).value, isTrue);
+    await tester.ensureVisible(logSwitch);
+    await tester.pumpAndSettle();
     await tester.tap(logSwitch);
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(logSwitch).value, isFalse);
@@ -131,7 +147,7 @@ void main() {
     await tester.tapAt(tester.getTopLeft(selection) + const Offset(20, 2));
     await tester.pumpAndSettle();
     expect(find.text('English'), findsOneWidget);
-    Navigator.of(tester.element(selection)).pop();
+    await tester.tap(find.text('应用语言'));
     await tester.pumpAndSettle();
     expect(tester.getSize(selection).height, greaterThanOrEqualTo(48));
     final label = find.descendant(
@@ -140,11 +156,33 @@ void main() {
     );
     final chevron = find.descendant(
       of: selection,
-      matching: find.byType(AppPickerChevron),
+      matching: find.byIcon(Icons.unfold_more_rounded),
     );
     expect(tester.getCenter(label).dy,
         closeTo(tester.getCenter(chevron).dy - 1, 0.01));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the panel select keeps its width when switching to Zashboard',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'app_language': 'zh_CN'});
+    await AppLocaleController.instance.load();
+    await tester.pumpWidget(AppLocaleScope(
+      controller: AppLocaleController.instance,
+      child: const MaterialApp(home: DeveloperOptionsPage()),
+    ));
+    await tester.pumpAndSettle();
+    final select = find.byTooltip('代理与连接面板');
+    await tester.ensureVisible(select);
+    final bounds = tester.getRect(select);
+    await tester.tap(select);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, 'Zashboard'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(select), bounds);
+    expect(
+        (await SharedPreferences.getInstance()).getBool('use_zashboard_tabs'),
+        isTrue);
   });
 
   testWidgets('iOS export waits for the save picker result', (tester) async {
@@ -249,31 +287,31 @@ void main() {
     session.phase = WebPanelUpdatePhase.available;
     session.message = '发现新版本 v3.16.0';
 
-    Future<void> pumpPage() async {
+    Future<void> pumpPage(ThemeData theme) async {
       await tester.pumpWidget(
         AppLocaleScope(
           controller: AppLocaleController.instance,
-          child: const MaterialApp(home: DeveloperOptionsPage()),
+          child: MaterialApp(theme: theme, home: const DeveloperOptionsPage()),
         ),
       );
       await tester.pumpAndSettle();
-    }
-
-    await pumpPage();
-    expect(find.text('更新'), findsOneWidget);
-    expect(find.text('发现新版本 v3.16.0'), findsOneWidget);
-    expect(
-      find.byWidgetPredicate((widget) =>
+      final icon = tester.widget<SvgPicture>(find.byWidgetPredicate((widget) =>
           widget is SvgPicture &&
           widget.bytesLoader is SvgAssetLoader &&
           (widget.bytesLoader as SvgAssetLoader).assetName ==
-              'assets/icons/panel-update.svg'),
-      findsOneWidget,
-    );
+              'assets/icons/panel-update.svg'));
+      expect(
+          icon.colorFilter,
+          ColorFilter.mode(
+              theme.colorScheme.normalAction.onFill, BlendMode.srcIn));
+    }
 
+    await pumpPage(AppTheme.light());
+    expect(find.text('更新'), findsOneWidget);
+    expect(find.text('发现新版本 v3.16.0'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
-    await pumpPage();
+    await pumpPage(AppTheme.dark());
     expect(find.text('更新'), findsOneWidget);
   });
 }

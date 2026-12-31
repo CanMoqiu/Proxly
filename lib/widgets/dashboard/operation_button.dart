@@ -22,7 +22,7 @@ class DashboardOperationButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AppActionButton(
-      variant: warning ? AppButtonVariant.caution : AppButtonVariant.primary,
+      variant: warning ? AppButtonVariant.caution : AppButtonVariant.tonal,
       onPressed: enabled ? onTap : null,
       style: DashboardButtonStyle.action,
       icon: Icon(icon, size: DashboardButtonStyle.iconSize),

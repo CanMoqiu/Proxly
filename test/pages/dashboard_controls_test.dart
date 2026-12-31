@@ -7,7 +7,7 @@ import 'package:proxly/app_route_observer.dart';
 import 'package:proxly/l10n/app_locale.dart';
 import 'package:proxly/pages/clash_config_editor_page.dart';
 import 'package:proxly/services/clash_config_file_service.dart';
-import 'package:proxly/widgets/adaptive_ui.dart';
+import 'package:proxly/widgets/sliding_selector.dart';
 import 'package:proxly/widgets/dashboard/dashboard_controls.dart';
 import 'package:proxly/widgets/dashboard/home_app_bar.dart';
 import 'package:proxly/widgets/dashboard/quick_settings_card.dart';
@@ -26,7 +26,8 @@ void main() {
     });
   }
 
-  testWidgets('quick options share one track with only selected outlines',
+  testWidgets(
+      'quick options share one track and highlight the selection by fill',
       (tester) async {
     showAllCards(tester);
     tester.view.physicalSize = const Size(600, 2400);
@@ -42,35 +43,60 @@ void main() {
     expect(tester.getBottomLeft(find.text('Fake-IP')).dy,
         lessThan(tester.getTopLeft(find.text('Running mode')).dy));
     for (final group in ['base', 'run', 'proxy', 'area']) {
-      final buttons = find.descendant(
+      final track = find.descendant(
           of: find.byKey(ValueKey('quick_setting_${group}_group')),
-          matching: find.byType(AdaptiveSelectionButton));
-      Rect? previous;
-      var selectedCount = 0;
-      for (final element in buttons.evaluate()) {
-        final button = element.widget as AdaptiveSelectionButton;
-        final finder = find.byWidget(button);
-        final bounds = tester.getRect(finder);
-        if (previous != null) {
-          expect(bounds.top, previous.top);
-          expect(bounds.left, previous.right);
-          expect(bounds.width, closeTo(previous.width, 0.01));
-        }
-        previous = bounds;
-        final container = tester.widget<AnimatedContainer>(find.descendant(
-            of: finder, matching: find.byType(AnimatedContainer)));
-        final border =
-            (container.decoration! as BoxDecoration).border! as Border;
-        expect(
-            border.top.color,
-            button.selected
-                ? AppTheme.light().colorScheme.primary
-                : Colors.transparent);
-        if (button.selected) selectedCount++;
-      }
-      expect(selectedCount, 1);
+          matching: find.byType(SlidingSelector));
+      final selector = tester.widget<SlidingSelector>(track);
+      final bounds = tester.getRect(track);
+      final indicator =
+          find.byKey(ValueKey('quick_setting_${group}_indicator'));
+      final rect = tester.getRect(indicator);
+      expect(rect.width, closeTo(bounds.width / selector.count, .01));
+      expect(rect.left,
+          closeTo(bounds.left + selector.selected * rect.width, .01));
+      final decoration =
+          tester.widget<DecoratedBox>(indicator).decoration as BoxDecoration;
+      expect(decoration.color, AppTheme.light().colorScheme.primaryContainer);
+      expect((decoration.border! as Border).top.color,
+          AppTheme.light().colorScheme.normalAction.fill);
     }
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('quick choices follow the finger and only apply on release',
+      (tester) async {
+    showAllCards(tester);
+    tester.view.physicalSize = const Size(600, 2400);
+    SharedPreferences.setMockInitialValues({'app_language': 'en'});
+    await AppLocaleController.instance.load();
+    final service = _FakeQuickSettingsService();
+    await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light(),
+        home: _DashboardHarness(quickSettingsService: service)));
+    await tester.pumpAndSettle();
+    final indicator =
+        find.byKey(const ValueKey('quick_setting_proxy_indicator'));
+    final start = tester.getCenter(indicator);
+    final width = tester.getSize(indicator).width;
+    final drag = await tester.startGesture(start);
+    await drag.moveBy(const Offset(24, 0));
+    await drag.moveTo(start + Offset(width * .65, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(indicator).dx, closeTo(start.dx + width * .65, .1));
+    expect(service.applyCount, 0);
+    await drag.cancel();
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(indicator), start);
+    expect(service.applyCount, 0);
+    final commit = await tester.startGesture(start);
+    await commit.moveBy(const Offset(24, 0));
+    await commit.moveTo(start + Offset(width, 0));
+    await tester.pumpAndSettle();
+    expect(service.applyCount, 0);
+    await commit.up();
+    await tester.pumpAndSettle();
+    expect(service.applyCount, 1);
+    expect(tester.getCenter(indicator).dx, closeTo(start.dx + width, .1));
   });
 
   testWidgets('parallel dashboard loads share one indicator until both finish',
@@ -448,7 +474,7 @@ void main() {
     );
     expect(
       restartButton.style?.backgroundColor?.resolve(<WidgetState>{}),
-      const Color(0xFFD97706),
+      Colors.orange,
     );
     expect(
       restartButton.style?.foregroundColor?.resolve(<WidgetState>{}),
@@ -466,9 +492,14 @@ void main() {
         ),
       );
       expect(
-        button.style?.backgroundColor,
-        isNull,
-        reason: '$key must inherit the shared FilledButton theme color',
+        button.style?.backgroundColor?.resolve({}) ??
+            AppTheme.light()
+                .filledButtonTheme
+                .style!
+                .backgroundColor!
+                .resolve({}),
+        AppTheme.light().colorScheme.normalAction.fill,
+        reason: key,
       );
     }
     for (final keys in [
@@ -490,7 +521,7 @@ void main() {
     expect(dns.top - restart.bottom, 8);
     final quickButtons = find.descendant(
         of: find.byType(OpenClashQuickSettingsCard),
-        matching: find.byType(AdaptiveSelectionButton));
+        matching: find.byType(SlidingSelector));
     for (final element in quickButtons.evaluate()) {
       expect(tester.getSize(find.byWidget(element.widget)).height, 48);
     }

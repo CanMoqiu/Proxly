@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/adaptive_ui.dart';
-import '../widgets/app_popup.dart';
 import '../widgets/app_feedback.dart';
 
 enum AppLanguage { simplifiedChinese, english }
@@ -96,27 +95,20 @@ class AppLanguagePicker extends StatelessWidget {
     final appLocale = AppLocaleController.instance;
     final current = appLocale.language;
 
-    return AppSelectionPicker(
-      label: _languageLabel(current),
+    return AppSelect<AppLanguage>(
+      value: current,
+      options: {
+        for (final value in [
+          AppLanguage.english,
+          AppLanguage.simplifiedChinese
+        ])
+          value: _languageLabel(value)
+      },
       icon: Icons.language_rounded,
       tooltip: tr('切换语言'),
       compact: compact,
-      onTap: () async {
-        final language = await AppPopup.sheet<AppLanguage>(
-          context: context,
-          builder: (_) => AppOptionsSheet<AppLanguage>(
-            title: tr('切换语言'),
-            sortByLabel: true,
-            selectedValue: current,
-            options: [
-              for (final value in AppLanguage.values)
-                AppSheetOption(value: value, label: _languageLabel(value))
-            ],
-          ),
-        );
-        if (!context.mounted || language == null || language == current) {
-          return;
-        }
+      fitLongestOption: true,
+      onChanged: (language) async {
         try {
           await appLocale.setLanguage(language);
         } catch (_) {
@@ -136,6 +128,97 @@ String _languageLabel(AppLanguage language) => switch (language) {
     };
 
 const _english = <String, String>{
+  '代理与连接面板': 'Proxy and connection panels',
+  '原生': 'Native',
+  '定位当前节点': 'Locate selected proxy',
+  '代理组图标': 'Proxy group icons',
+  '导入 Zashboard 配置': 'Import Zashboard settings',
+  '导入组图标': 'Import group icons',
+  '配置中没有可导入的组图标。': 'The settings contain no supported group icons.',
+  '可导入 {count} 个组图标。同名组的图标会被替换，其他设置保持不变。':
+      'Import {count} group icons? Icons for groups with the same name will be replaced. Other settings stay as they are.',
+  '已跳过 {count} 个无效图标。': 'Skipped {count} invalid icons.',
+  '已导入 {count} 个组图标。': 'Imported {count} group icons.',
+  '无法导入组图标，请检查 Zashboard 配置文件。':
+      'Could not import group icons. Check the Zashboard settings file.',
+  '代理组': 'Proxy group',
+  '选择代理组': 'Choose a proxy group',
+  '选择图片': 'Choose image',
+  '图标地址': 'Icon URL',
+  '本地图标': 'Local icon',
+  '添加组图标': 'Add group icon',
+  '移除组图标？': 'Remove group icon?',
+  '移除图标': 'Remove icon',
+  '无法读取图标，请选择不超过 512 KB 的图片。':
+      'Could not read the icon. Choose an image up to 512 KB.',
+  '请输入有效的 HTTPS 图片地址。': 'Enter a valid HTTPS image URL.',
+  '组图标保存失败，请重试。': 'Could not save the group icon. Try again.',
+  '搜索连接': 'Search connections',
+  '清空': 'Clear',
+  '节点': 'Nodes',
+  '订阅': 'Subscriptions',
+  '跳过': 'Skip',
+  '恢复': 'Restore',
+  '保存到本机': 'Save on this device',
+  '上传到软路由': 'Upload to router',
+  '从软路由导入': 'Import from router',
+  '当前软路由上没有 Proxly 备份': 'No Proxly backup found on this router',
+  '上传到软路由失败': 'Could not upload the router backup',
+  '从软路由导入失败': 'Could not import the router backup',
+  '从软路由恢复': 'Restore from router',
+  '备份': 'Back up',
+  '发现 Proxly 备份。恢复应用偏好和其他设备？本次填写的连接信息会保留。':
+      'Proxly backup found. Restore preferences and other devices? Your current connection details will be kept.',
+  '无法读取软路由备份，已跳过恢复': 'Could not read the router backup. Restoration skipped.',
+  '请先在控制器设置中填写 SSH 密码': 'Enter the SSH password in Controller settings first',
+  '已备份到软路由': 'Backed up to router',
+  '将覆盖该路由上的 Proxly 备份。包含应用偏好和所有真实设备的基本信息，不含密钥和密码。':
+      'This replaces the Proxly backup on this router. It includes app preferences and basic details for all non-demo devices. Keys and passwords are excluded.',
+  '搜索节点组': 'Search node groups',
+  '搜索订阅组': 'Search subscription groups',
+  '暂无订阅': 'No subscriptions',
+  '测速进度 {done}/{total}': 'Latency tests {done}/{total}',
+  '测速完成，{success} 个成功，{failure} 个超时':
+      'Tests complete. {success} succeeded, {failure} timed out',
+  '测速超时': 'Latency test timed out',
+  '{count} 个节点': '{count} nodes',
+  '更新订阅': 'Update subscription',
+  '{available}/{total} 个节点可用': '{available}/{total} nodes available',
+  '无更新时间': 'No update recorded',
+  '更新于 {time}': 'Updated {time}',
+  '搜索节点': 'Search proxies',
+  '暂无代理组': 'No proxy groups',
+  '暂无节点': 'No proxies',
+  '整组测速': 'Test group latency',
+  '测速': 'Test',
+  '超时': 'Timeout',
+  '断开连接': 'Disconnect',
+  '确定断开所有活动连接？': 'Close all active connections?',
+  '全部协议': 'All protocols',
+  '最新连接': 'Newest first',
+  '来源 IP': 'Source IP',
+  '嗅探域名': 'Sniffed host',
+  '入站名称': 'Inbound name',
+  '连接时间': 'Connection start',
+  '控制器日志': 'Controller logs',
+  '搜索日志': 'Search logs',
+  '调试': 'Debug',
+  '信息': 'Info',
+  '警告': 'Warning',
+  '错误': 'Error',
+  '未知级别': 'Unknown level',
+  '继续接收日志': 'Resume logs',
+  '暂停接收日志': 'Pause logs',
+  '清空当前日志': 'Clear current logs',
+  '已暂停接收日志': 'Logs paused',
+  '日志级别': 'Log level',
+  '全部级别': 'All levels',
+  '日志连接已断开': 'Log stream disconnected',
+  '暂无日志': 'No logs yet',
+  '没有匹配的日志': 'No matching logs',
+  '展开控制器设置': 'Expand controller settings',
+  '折叠控制器设置': 'Collapse controller settings',
+  '累计流量': 'Total traffic',
   '选择控制器': 'Select controller',
   '控制器设置': 'Controller settings',
   '名称': 'Name',
@@ -443,12 +526,8 @@ const _english = <String, String>{
   '处理缓存、连接与代理服务': 'Manage caches, connections, and the proxy service',
   '查看、切换和编辑 YAML 配置': 'View, switch, and edit YAML configurations',
   '调整代理模式与常用选项': 'Adjust the proxy mode and common options',
-  '在 Android 和 iOS 上管理多台软路由。'
-          '查看流量与连接、管理 OpenClash 和 Nikki 的配置，并备份 Proxly 设置。':
-      'Manage multiple routers on Android and iOS. '
-          'Monitor traffic and connections, manage OpenClash and Nikki configurations, and back up Proxly settings.',
-  '查看首次设置、设备管理和配置备份的操作指南':
-      'See how to get started, manage devices, and back up settings',
+  '查看首次设置、面板使用和备份恢复指南':
+      'Set up Proxly, use the panels, and back up or restore your settings.',
   '查看各版本的改动与安装包': 'See release notes and downloads',
   '了解 IPA 下载、安装与续签': 'Learn how to download, install, and renew the IPA',
   '查看已知问题或提交反馈': 'Browse known issues or report a problem',
@@ -482,8 +561,8 @@ const _english = <String, String>{
   'SSH 密码（可选）': 'SSH password (optional)',
   'Token 错误': 'Invalid token',
   'Zashboard 面板更新': 'Zashboard panel update',
-  'Zashboard 是内置 Web 控制面板。新版可能调整页面结构，影响代理页和连接页的适配效果。更新完成后 Proxly 会自动重启以加载新面板。':
-      'Zashboard is the built-in web control panel. New versions may change the page structure and affect the Proxy and Connections integrations. Proxly restarts automatically after the update.',
+  '更新会替换控制台及 Zashboard 模式下的代理和连接界面。更新完成后，Proxly 会自动重启。':
+      'The update replaces the console and the Zashboard views for Proxies and Connections. Proxly restarts automatically afterward.',
   '保存': 'Save',
   '保存设置': 'Save settings',
   '本地': 'Local',
@@ -575,6 +654,29 @@ const _english = <String, String>{
   '使用指南': 'User guide',
   '关于': 'About',
   '关于 Proxly': 'About Proxly',
+  '搜索': 'Search',
+  '规则列表': 'Rules',
+  '规则提供者': 'Rule providers',
+  '规则设置': 'Rule settings',
+  '显示选中节点': 'Show selected node',
+  '显示延迟数值': 'Show latency',
+  '搜索 | 正则表达式': 'Search | Regex',
+  '搜索规则': 'Search rules',
+  '搜索规则提供者': 'Search rule providers',
+  '规则类型': 'Rule type',
+  '全部类型': 'All types',
+  '策略': 'Policy',
+  '全部策略': 'All policies',
+  '暂无规则': 'No rules',
+  '暂无规则提供者': 'No rule providers',
+  '没有匹配的规则': 'No matching rules',
+  '没有匹配的规则提供者': 'No matching rule providers',
+  '控制器不支持读取规则': 'This controller does not expose rules',
+  '读取规则失败': 'Could not load rules',
+  '读取规则提供者失败': 'Could not load rule providers',
+  '刷新规则': 'Refresh rules',
+  '规则数量': 'Rule count',
+  '更新时间': 'Last updated',
   '规则': 'Rule',
   '欢迎使用 Proxly': 'Welcome to Proxly',
   '活跃连接': 'Active',
@@ -618,6 +720,10 @@ const _english = <String, String>{
   '清理缓存': 'Clear cache',
   '计算中…': 'Calculating…',
   '无法统计': 'Size unavailable',
+  '暂不支持 HTTPS，请确认控制器的局域网 HTTP 地址':
+      'HTTPS is not supported. Check your controller’s local HTTP address.',
+  '部分缓存未清理，请稍后重试': 'Some cached data remains. Try again later.',
+  '更新包缺少有效的校验信息': 'Missing or invalid package checksum',
   '缓存清理完成': 'Cache cleared',
   '无法清理缓存，请重试': 'Unable to clear cache. Try again',
   '约 {size}': 'About {size}',
@@ -655,6 +761,21 @@ const _english = <String, String>{
   '连接': 'Connections',
   '连接ID': 'Connection ID',
   '连接类型': 'Connection type',
+  '已关闭': 'Closed',
+  '改为升序': 'Sort ascending',
+  '改为降序': 'Sort descending',
+  '全部来源': 'All sources',
+  '没有匹配的连接': 'No matching connections',
+  '显示完整代理链': 'Show full proxy chain',
+  '活跃': 'Active',
+  '基本': 'Basic',
+  '来源与目标': 'Source and destination',
+  '入站用户': 'Inbound user',
+  '显示简短代理链': 'Shorten proxy chain',
+  '继续刷新连接': 'Resume connection refresh',
+  '暂停刷新连接': 'Pause connection refresh',
+  '简介': 'Overview',
+  '详情': 'Details',
   '连接设置': 'Connection settings',
   '连接详情': 'Connection details',
   '连接信息': 'Connection information',
@@ -684,6 +805,11 @@ const _english = <String, String>{
   '切换配置失败：请先在设置页填写并保存 SSH 密码':
       'Unable to switch configurations. Save the SSH password in Settings first',
   '切换语言': 'Change language',
+  '通用设置': 'General',
+  '面板设置': 'Panels',
+  '运行设置': 'Operation',
+  '配置管理': 'Configuration',
+  '缓存管理': 'Cache',
   '应用语言': 'App language',
   '语言': 'Language',
   '请求超时，请检查网络连接后重试':
@@ -693,6 +819,7 @@ const _english = <String, String>{
   '请输入密钥': 'Enter secret',
   '请输入(IP:端口)': 'Enter IP:port',
   '请输入管理密钥': 'Enter the controller secret',
+  '控制器地址或端口无效': 'Invalid controller address or port',
   '请填写 Clash 控制器地址': 'Enter the Clash controller address',
   '请先填写 Clash 控制器地址': 'Enter the Clash controller address first',
   '请先填写 OpenClash 地址': 'Enter the OpenClash address first',
@@ -701,7 +828,7 @@ const _english = <String, String>{
   '请先在设置页填写 OpenClash 地址': 'Enter the OpenClash address in Settings first',
   '请先在设置页填写 SSH 密码': 'Enter the SSH password in Settings first',
   '请先在设置页填写并保存 SSH 密码': 'Enter and save the SSH password in Settings first',
-  '请选择 .yaml 或 .yml 文件': 'Select a .yaml or .yml file',
+  '请选择 .yaml 文件': 'Select a .yaml file',
   '请允许"安装未知应用"\n开启后重新点击更新':
       'Allow "Install unknown apps"\nThen tap Update again',
   '清除 SSH 信任失败，请重试': 'Could not clear SSH trust. Please retry.',
@@ -739,9 +866,8 @@ const _english = <String, String>{
   '文件名不能是 . 或 ..': 'File name cannot be . or ..',
   '文件名不能包含路径分隔符或控制字符':
       'File name cannot contain path separators or control characters',
-  '文件名需以 .yaml 或 .yml 结尾': 'File name must end with .yaml or .yml',
-  '文件名无效，请输入 .yaml 或 .yml 文件名':
-      'Invalid file name. Enter a .yaml or .yml file name',
+  '文件名需以 .yaml 结尾': 'File name must end with .yaml',
+  '文件名无效，请输入 .yaml 文件名': 'Invalid file name. Enter a .yaml file name',
   '目标文件名已存在': 'A file with that name already exists',
   '重命名失败且无法完整回滚，请检查当前配置文件和 OpenClash 配置引用':
       'Rename failed and could not be fully rolled back. Check the configuration file and OpenClash reference',
@@ -774,10 +900,25 @@ const _english = <String, String>{
   '填写 config 文件夹内的目标路径，例如 /etc/openclash/config/config.yaml':
       'Enter a target path in the config folder, for example /etc/openclash/config/config.yaml',
   '跳过此版本': 'Skip this version',
-  '通过 Zashboard 管理代理节点': 'Manage proxy nodes with Zashboard',
+  '切换代理节点并测试延迟': 'Switch proxies and test latency',
   '外部控制密钥（可选）': 'External controller secret (optional)',
   '外观模式': 'Appearance',
+  '更多': 'More',
   '外观主题': 'Theme',
+  '纯黑模式': 'Pure black mode',
+  '深色使用纯黑背景': 'Use true black in dark mode',
+  '标准': 'Standard',
+  '纯黑': 'Pure black',
+  '底栏样式': 'Navigation bar',
+  '固定': 'Docked',
+  '悬浮': 'Floating',
+  '切换动画': 'Transition animation',
+  '无动画': 'None',
+  '滑动': 'Slide',
+  '淡入淡出': 'Fade',
+  '底栏效果': 'Bottom bar effects',
+  '关闭': 'Off',
+  '主题保存失败': 'Could not save theme',
   '完成设置': 'Finish setup',
   '完整链路': 'Full chain',
   '未保存': 'Unsaved',
@@ -982,8 +1123,18 @@ String? _dynamicEnglish(String source) {
   if ((match = RegExp(r'^应用失败：(.+)$').firstMatch(source)) != null) {
     return 'Change failed: ${_english[match![1]] ?? match[1]}';
   }
-  if ((match = RegExp(r'^(\d+)分钟前$').firstMatch(source)) != null) {
-    return '${match![1]} minutes ago';
+  if ((match = RegExp(r'^(\d+) 分钟$').firstMatch(source)) != null) {
+    return '${match![1]} min';
+  }
+  if ((match = RegExp(r'^(\d+)(秒|分钟|小时|天)前$').firstMatch(source)) != null) {
+    final count = match![1]!;
+    final unit = switch (match[2]) {
+      '秒' => 'second',
+      '分钟' => 'minute',
+      '小时' => 'hour',
+      _ => 'day',
+    };
+    return '$count $unit${count == '1' ? '' : 's'} ago';
   }
   if ((match = RegExp(r'^所在目录：(.+)$').firstMatch(source)) != null) {
     return 'Directory: ${match![1]}';
@@ -995,9 +1146,6 @@ String? _dynamicEnglish(String source) {
     return 'Line ${match![1]}, column ${match[2]}';
   }
   if (source == '编码：UTF-8') return 'Encoding: UTF-8';
-  if ((match = RegExp(r'^(\d+)小时前$').firstMatch(source)) != null) {
-    return '${match![1]} hours ago';
-  }
   if ((match = RegExp(r'^设置已保存但重启失败：(.+)$').firstMatch(source)) != null) {
     return 'Settings were saved, but OpenClash failed to restart: ${match![1]}';
   }

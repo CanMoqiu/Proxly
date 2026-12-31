@@ -60,7 +60,7 @@ import UIKit
     }
 
     let manager = FileManager.default
-    let staging = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString,
+    let staging = manager.temporaryDirectory.appendingPathComponent("proxly-export-" + UUID().uuidString,
                                                                    isDirectory: true)
     let file = staging.appendingPathComponent(name, isDirectory: false)
     do {

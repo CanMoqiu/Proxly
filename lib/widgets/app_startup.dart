@@ -11,6 +11,7 @@ import '../services/clash_service.dart';
 import '../services/connection_settings_store.dart';
 import '../services/startup_cache_maintenance.dart';
 import '../theme/app_theme.dart';
+import '../theme/appearance.dart';
 
 /// Keep a retryable UI alive if iOS temporarily denies access to the Keychain.
 class AppStartup extends StatefulWidget {
@@ -65,8 +66,8 @@ class _AppStartupState extends State<AppStartup> {
           }
           return MaterialApp(
             debugShowCheckedModeBanner: false,
-            theme: AppTheme.light(),
-            darkTheme: AppTheme.dark(),
+            theme: AppTheme.light(Appearance.current.value),
+            darkTheme: AppTheme.dark(Appearance.current.value),
             themeMode: widget.themeMode,
             home: Scaffold(
               body: SafeArea(

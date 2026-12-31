@@ -25,15 +25,16 @@ class ClashStatusCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final cardBg = palette.surface, cardBorder = palette.border;
+    final cardBg = palette.surface;
     final textPrimary = palette.textPrimary,
         textSecondary = palette.textSecondary;
+    final scheme = Theme.of(context).colorScheme;
     final statusColor = restartBusy
         ? palette.warning
         : restartFailed
             ? palette.error
             : online
-                ? palette.success
+                ? scheme.successGreen
                 : textSecondary;
     final statusLabel = restartBusy
         ? '重启中'
@@ -45,11 +46,7 @@ class ClashStatusCard extends StatelessWidget {
                     ? '正在读取...'
                     : '未连接';
     return Container(
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: cardBorder, width: 0.5),
-      ),
+      decoration: AppControlLayout.group(cardBg),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -61,11 +58,7 @@ class ClashStatusCard extends StatelessWidget {
                 dashboardCardTitle(DashboardCardId.status),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: textPrimary,
-                ),
+                style: AppControlLayout.heading.copyWith(color: textPrimary),
               )),
               const SizedBox(width: 8),
               Flexible(
@@ -84,9 +77,7 @@ class ClashStatusCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12,
-                    color: restartBusy || restartFailed || online
-                        ? statusColor
-                        : textSecondary,
+                    color: statusColor,
                   ),
                 )),
               ])),

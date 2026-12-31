@@ -5,6 +5,8 @@ import '../l10n/app_locale.dart';
 import '../core/proxy_backends/passwall_adapter.dart';
 
 import 'package:flutter/material.dart';
+import '../features/panels/controller_logs_page.dart';
+import '../features/panels/native_rules_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/app_secure_storage.dart';
@@ -18,11 +20,11 @@ import '../services/router_tool.dart';
 import '../services/router_detection_service.dart';
 import '../services/web_panel_service.dart';
 import '../theme/app_theme.dart';
+import '../features/appearance/appearance_page.dart';
 import '../widgets/adaptive_ui.dart';
 import '../widgets/app_feedback.dart';
 import '../widgets/app_popup.dart';
 import '../widgets/controller_form_fields.dart';
-import '../widgets/dashboard/dashboard_button_style.dart';
 import 'about_page.dart';
 import 'developer_options_page.dart';
 import 'device_management_page.dart';
@@ -74,6 +76,7 @@ class _SettingsPageState extends State<SettingsPage>
         _sshPasswordController.text,
       ].join("\u0000");
   bool _saving = false;
+  bool _controllerExpanded = false;
   bool _switchingDevice = false;
   Future<void>? _settingsReload;
   bool _updatingControllerValues = false;
@@ -214,16 +217,16 @@ class _SettingsPageState extends State<SettingsPage>
   }
 
   Future<void> _setTheme(ThemeMode mode) async {
-    ProxlyApp.setThemeModeOf(context, mode);
-    // Refresh local controls after changing the shared theme.
-    if (mounted) setState(() {});
     final prefs = await SharedPreferences.getInstance();
     final str = mode == ThemeMode.light
         ? 'light'
         : mode == ThemeMode.dark
             ? 'dark'
             : 'system';
-    await prefs.setString('theme_mode', str);
+    if (!await prefs.setString('theme_mode', str)) {
+      throw StateError('Theme mode write failed');
+    }
+    if (mounted) ProxlyApp.setThemeModeOf(context, mode);
   }
 
   Future<void> _saveSettings() async {
@@ -356,7 +359,7 @@ class _SettingsPageState extends State<SettingsPage>
         _setTestResult(
             passWall
                 ? PassWallAdapter.failureMessage(error)
-                : ConnectionFeedback.unavailable,
+                : ConnectionFeedback.testFailure(error),
             success: false);
       }
     } finally {
@@ -418,6 +421,11 @@ class _SettingsPageState extends State<SettingsPage>
     }
   }
 
+  void _toggleController() {
+    if (_controllerExpanded) FocusScope.of(context).unfocus();
+    setState(() => _controllerExpanded = !_controllerExpanded);
+  }
+
   Widget _controllerStatus(AppPalette palette) {
     final connection = ControllerConnectionState.instance;
     return ListenableBuilder(
@@ -447,6 +455,64 @@ class _SettingsPageState extends State<SettingsPage>
     );
   }
 
+  Widget _controllerHeading(AppPalette palette) {
+    final device = ConnectionSettingsStore.instance.activeDevice;
+    final showSummary = !_controllerExpanded && device != null;
+    final title = showSummary ? device.name : tr(_passWall ? '设备设置' : '控制器设置');
+    final summary = device == null
+        ? ''
+        : '${ClashHostValidator.parseEndpoint(device.host)?.hostname ?? device.host}'
+            ' · ${tr(device.routerTool.label)}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: palette.textPrimary)),
+        if (showSummary) ...[
+          const SizedBox(height: 3),
+          Text(summary,
+              key: const ValueKey('settings_controller_summary'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: palette.textSecondary)),
+        ] else if (device != null)
+          _controllerStatus(palette),
+      ],
+    );
+  }
+
+  Widget _controllerReveal({required Widget child}) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: _controllerExpanded ? 1 : 0),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 280),
+      curve: Curves.easeInOutCubic,
+      child: child,
+      builder: (context, progress, child) {
+        if (progress == 0) return const SizedBox.shrink();
+        return ClipRect(
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: progress,
+            child: ExcludeSemantics(
+              excluding: !_controllerExpanded || progress < 1,
+              child: IgnorePointer(
+                ignoring: !_controllerExpanded || progress < 1,
+                child: child,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   void dispose() {
     ConnectionSettingsStore.instance.removeListener(_handleSettingsChanged);
@@ -468,11 +534,8 @@ class _SettingsPageState extends State<SettingsPage>
   @override
   Widget build(BuildContext context) {
     AppLocaleScope.watch(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final palette = AppPalette.of(context);
     final cardBg = palette.surface;
-    final cardBorder = palette.border;
-    final textColor = palette.textPrimary;
     final bgColor = palette.pageBackground;
     final dividerColor = palette.border;
 
@@ -485,11 +548,7 @@ class _SettingsPageState extends State<SettingsPage>
         automaticallyImplyLeading: false,
         title: Text(
           tr('设置'),
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w600,
-            color: textColor,
-          ),
+          style: AppControlLayout.pageTitle,
         ),
         centerTitle: true,
         bottom: PreferredSize(
@@ -508,11 +567,7 @@ class _SettingsPageState extends State<SettingsPage>
               children: [
                 Container(
                   key: const ValueKey('settings_connection_card'),
-                  decoration: BoxDecoration(
-                    color: cardBg,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: cardBorder, width: 0.5),
-                  ),
+                  decoration: AppControlLayout.group(cardBg),
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -520,147 +575,136 @@ class _SettingsPageState extends State<SettingsPage>
                       Row(
                         children: [
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  tr(_passWall ? '设备设置' : '控制器设置'),
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: textColor,
-                                  ),
-                                ),
-                                if (ConnectionSettingsStore
-                                        .instance.activeDevice !=
-                                    null)
-                                  _controllerStatus(palette),
-                              ],
+                            child: AppInkWell(
+                              onTap: _toggleController,
+                              child: _controllerHeading(palette),
                             ),
                           ),
                           const SizedBox(width: 8),
                           AppActionButton(
                             variant: AppButtonVariant.text,
                             key: const ValueKey('settings_switch_device'),
-                            showPressFeedback: false,
                             onPressed: _saving || _testing || _switchingDevice
                                 ? null
                                 : _openDeviceSwitcher,
                             child: Text(tr('切换')),
                           ),
+                          AppIconButton(
+                            key: const ValueKey('settings_controller_expand'),
+                            tooltip:
+                                tr(_controllerExpanded ? '折叠控制器设置' : '展开控制器设置'),
+                            icon: Icon(_controllerExpanded
+                                ? Icons.expand_less
+                                : Icons.expand_more),
+                            onPressed: _toggleController,
+                          ),
                         ],
                       ),
-                      const SizedBox(height: 16),
-                      if (_settingsLoadFailed) ...[
-                        Text(tr('凭据暂时不可用，请解锁设备后重试。已保存的配置未被删除。')),
-                        AppActionButton(
-                          variant: AppButtonVariant.text,
-                          onPressed: _loadSettings,
-                          child: Text(tr('重试')),
-                        ),
-                      ] else if (!_hasLoadedSettings)
-                        const LinearProgressIndicator(),
-                      if (_hasLoadedSettings && !_settingsLoadFailed) ...[
-                        ControllerFormFields(
-                          name: _deviceNameController,
-                          address: _hostController,
-                          port: _controllerPort,
-                          secret: _tokenController,
-                          sshPort: _sshPortController,
-                          sshSecret: _sshPasswordController,
-                          backend: _backendChoice ?? _routerTool,
-                          backendEdited: _backendChoice != null &&
-                              _backendChoice != _savedRouterTool,
-                          onChooseBackend: _chooseBackend,
-                          enabled: !_saving &&
-                              !_switchingDevice &&
-                              !ConnectionSettingsStore.instance.isDemo,
-                          fillControllerDefaultsOnBlur: widget.active,
-                          editedFields: {
-                            for (final entry in _savedFields.entries)
-                              if (entry.key.text != entry.value) entry.key,
-                          },
-                          onChanged: (_) => setState(() {}),
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
+                      _controllerReveal(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              child: AppActionButton(
-                                variant: AppButtonVariant.secondary,
-                                loading: _testing,
-                                loadingLabel: tr('测试连接'),
-                                onPressed: _saving || _switchingDevice
-                                    ? null
-                                    : _testConnection,
-                                style: DashboardButtonStyle.action,
-                                child: AdaptiveSingleLineText(tr('测试连接')),
+                            const SizedBox(height: 16),
+                            if (_settingsLoadFailed) ...[
+                              Text(tr('凭据暂时不可用，请解锁设备后重试。已保存的配置未被删除。')),
+                              AppActionButton(
+                                variant: AppButtonVariant.text,
+                                onPressed: _loadSettings,
+                                child: Text(tr('重试')),
                               ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              flex: 2,
-                              child: AppActionButton(
-                                loading: _saving,
-                                loadingLabel: tr('保存'),
-                                onPressed: _testing ||
-                                        _switchingDevice ||
-                                        ConnectionSettingsStore.instance.isDemo
-                                    ? null
-                                    : _saveSettings,
-                                style: DashboardButtonStyle.action,
-                                child: AdaptiveSingleLineText(tr('保存')),
+                            ] else if (!_hasLoadedSettings)
+                              const LinearProgressIndicator(),
+                            if (_hasLoadedSettings && !_settingsLoadFailed) ...[
+                              ControllerFormFields(
+                                name: _deviceNameController,
+                                address: _hostController,
+                                port: _controllerPort,
+                                secret: _tokenController,
+                                sshPort: _sshPortController,
+                                sshSecret: _sshPasswordController,
+                                backend: _backendChoice ?? _routerTool,
+                                backendEdited: _backendChoice != null &&
+                                    _backendChoice != _savedRouterTool,
+                                onChooseBackend: _chooseBackend,
+                                enabled: !_saving &&
+                                    !_switchingDevice &&
+                                    !ConnectionSettingsStore.instance.isDemo,
+                                fillControllerDefaultsOnBlur: widget.active,
+                                editedFields: {
+                                  for (final entry in _savedFields.entries)
+                                    if (entry.key.text != entry.value)
+                                      entry.key,
+                                },
+                                onChanged: (_) => setState(() {}),
                               ),
-                            ),
+                              ControllerFormActions(
+                                onTest:
+                                    _switchingDevice ? null : _testConnection,
+                                testing: _testing,
+                                result: _testResult,
+                                success: _testSuccess,
+                                onSave: _saveSettings,
+                                saving: _saving,
+                                saveEnabled: !_switchingDevice &&
+                                    !ConnectionSettingsStore.instance.isDemo,
+                              ),
+                            ],
                           ],
                         ),
-                        if (_testResult case final result?)
-                          ControllerTestFeedback(
-                            message: result,
-                            success: _testSuccess,
-                          ),
-                      ],
+                      ),
                     ],
                   ),
                 ),
+                if (ConnectionSettingsStore.instance.activeDevice
+                    case final device?) ...[
+                  if (device.routerTool.supportsWebPanels &&
+                      !device.isDemo) ...[
+                    const SizedBox(height: 12),
+                    _NavRow(
+                      icon: Icons.rule_rounded,
+                      title: tr('规则列表'),
+                      cardBg: cardBg,
+                      onTap: () {
+                        FocusScope.of(context).unfocus();
+                        Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => const NativeRulesPage(),
+                        ));
+                      },
+                    ),
+                  ],
+                  if (device.routerTool.supportsClashApi && !device.isDemo) ...[
+                    const SizedBox(height: 12),
+                    _NavRow(
+                      icon: Icons.article_outlined,
+                      title: tr('控制器日志'),
+                      cardBg: cardBg,
+                      onTap: () {
+                        FocusScope.of(context).unfocus();
+                        Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => const ControllerLogsPage(),
+                        ));
+                      },
+                    ),
+                  ],
+                ],
                 const SizedBox(height: 12),
-                Container(
+                _NavRow(
                   key: const ValueKey('settings_theme_card'),
-                  decoration: BoxDecoration(
-                    color: cardBg,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: cardBorder, width: 0.5),
-                  ),
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        tr('外观主题'),
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: textColor,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      ThemeModeSelector(
-                        mode: ProxlyApp.activeThemeMode,
-                        isDark: isDark,
-                        lightLabel: tr('浅色'),
-                        darkLabel: tr('深色'),
-                        followSystemLabel: tr('跟随系统'),
-                        onChanged: _setTheme,
-                      ),
-                    ],
-                  ),
+                  icon: Icons.palette_outlined,
+                  title: tr('外观主题'),
+                  cardBg: cardBg,
+                  onTap: () {
+                    FocusScope.of(context).unfocus();
+                    Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => AppearancePage(onMode: _setTheme),
+                    ));
+                  },
                 ),
                 const SizedBox(height: 12),
                 _NavRow(
                   icon: Icons.code_rounded,
                   title: tr('高级选项'),
                   cardBg: cardBg,
-                  cardBorder: cardBorder,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -672,7 +716,6 @@ class _SettingsPageState extends State<SettingsPage>
                   icon: Icons.info_outline_rounded,
                   title: tr('关于 Proxly'),
                   cardBg: cardBg,
-                  cardBorder: cardBorder,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const AboutPage()),
@@ -691,14 +734,13 @@ class _NavRow extends StatelessWidget {
   final IconData icon;
   final String title;
   final Color cardBg;
-  final Color cardBorder;
   final VoidCallback onTap;
 
   const _NavRow({
+    super.key,
     required this.icon,
     required this.title,
     required this.cardBg,
-    required this.cardBorder,
     required this.onTap,
   });
 
@@ -706,10 +748,7 @@ class _NavRow extends StatelessWidget {
   Widget build(BuildContext context) => Material(
         color: cardBg,
         clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: cardBorder, width: 0.5),
-        ),
+        shape: AppControlLayout.groupShape,
         child: AppNavigationRow(icon: icon, title: title, onTap: onTap),
       );
 }

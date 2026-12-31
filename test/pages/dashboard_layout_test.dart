@@ -267,20 +267,20 @@ void main() {
     });
     await pumpHome(tester, language: 'en', scale: 1.3);
     expect(find.textContaining('Cards are hidden'), findsOneWidget);
-    void expectNoPressAnimation(Finder button) {
+    void expectRippleOnly(Finder button) {
       final controls = find.descendant(
         of: button,
         matching: find.byType(TextButton),
         matchRoot: true,
       );
       final style = tester.widget<TextButton>(controls).style!;
-      expect(style.splashFactory, NoSplash.splashFactory);
+      expect(style.splashFactory, isA<AppRippleFactory>());
       expect(style.overlayColor!.resolve({WidgetState.pressed}),
           Colors.transparent);
     }
 
     final editorButton = find.byKey(const ValueKey('home_customize_button'));
-    expectNoPressAnimation(editorButton);
+    expectRippleOnly(editorButton);
     await toggleEditing(tester);
     await tester.pumpAndSettle();
     await scrollToTop(tester);
@@ -301,8 +301,8 @@ void main() {
         findsOneWidget);
     expect(
         find.text('Adjust the proxy mode and common options'), findsOneWidget);
-    expectNoPressAnimation(editorButton);
-    expectNoPressAnimation(find.ancestor(
+    expectRippleOnly(editorButton);
+    expectRippleOnly(find.ancestor(
         of: find.text('Reset layout'),
         matching: find.byWidgetPredicate((widget) => widget is TextButton)));
     await tester.scrollUntilVisible(find.text('Reset layout'), 350,

@@ -109,16 +109,14 @@ abstract final class AppPopup {
       _present(
           context,
           (navigator) => ModalBottomSheetRoute<T>(
-                builder: (context) =>
-                    SafeArea(top: false, child: builder(context)),
-                capturedThemes: InheritedTheme.capture(
-                    from: context, to: navigator.context),
+                builder: (context) => SafeArea(
+                    top: false,
+                    child: PopupActionScope(child: builder(context))),
                 isScrollControlled: true,
                 useSafeArea: true,
                 showDragHandle: false,
                 barrierLabel:
                     MaterialLocalizations.of(context).modalBarrierDismissLabel,
-                backgroundColor: Theme.of(context).colorScheme.surface,
                 shape: const RoundedRectangleBorder(
                   borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
                 ),
@@ -135,6 +133,7 @@ abstract final class AppPopup {
     final Object owner = context;
     if (!context.mounted || !_presenting.add(owner)) return null;
     try {
+      FocusManager.instance.primaryFocus?.unfocus();
       final navigator = Navigator.of(context, rootNavigator: true);
       final route = createRoute(navigator);
       final result = await navigator.push<T>(route);
@@ -159,7 +158,8 @@ class AppDialog extends StatelessWidget {
       required this.actions});
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => PopupActionScope(
+          child: AlertDialog(
         title: title,
         content: content,
         scrollable: true,
@@ -186,7 +186,7 @@ class AppDialog extends StatelessWidget {
                     ])
               ]
             : actions,
-      );
+      ));
 }
 
 class AppSheetOption<T> {
@@ -194,6 +194,7 @@ class AppSheetOption<T> {
   final String label;
   final String? subtitle;
   final IconData? icon;
+  final Widget? leading;
   final bool enabled;
   final bool destructive;
 
@@ -202,6 +203,7 @@ class AppSheetOption<T> {
       required this.label,
       this.subtitle,
       this.icon,
+      this.leading,
       this.enabled = true,
       this.destructive = false});
 }
@@ -221,7 +223,12 @@ class AppSheetHeader extends StatelessWidget {
   const AppSheetHeader({
     super.key,
     required this.title,
-  });
+  }) : content = null;
+
+  const AppSheetHeader.custom({super.key, required Widget this.content})
+      : title = '';
+
+  final Widget? content;
 
   final String title;
 
@@ -238,10 +245,11 @@ class AppSheetHeader extends StatelessWidget {
           Expanded(
             child: Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(0, 8, 8, 8),
-              child: Text(title,
-                  textAlign: TextAlign.start,
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w600)),
+              child: content ??
+                  Text(title,
+                      textAlign: TextAlign.start,
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w600)),
             ),
           ),
           Semantics(
@@ -327,7 +335,8 @@ class AppOptionsSheet<T> extends StatelessWidget {
                     return AppSheetOptionTile(
                       label: option.label,
                       subtitle: option.subtitle,
-                      leading: option.icon == null ? null : Icon(option.icon),
+                      leading: option.leading ??
+                          (option.icon == null ? null : Icon(option.icon)),
                       trailing: const SizedBox.square(
                           dimension: AppControlLayout.icon),
                       selected: selectedValue == option.value,
@@ -373,7 +382,7 @@ class AppSheetOptionTile extends StatelessWidget {
     final color = tap == null
         ? AppPalette.of(context).textDisabled
         : destructive
-            ? Theme.of(context).colorScheme.error
+            ? Theme.of(context).colorScheme.deleteAction.text
             : null;
     return ListTile(
       enableFeedback: false,

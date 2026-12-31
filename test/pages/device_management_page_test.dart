@@ -122,32 +122,40 @@ void main() {
     await AppLocaleController.instance.load();
     await store.initializeProfiles();
     final first = store.activeDevice!;
-    await tester.pumpWidget(
-      AppLocaleScope(
-        controller: AppLocaleController.instance,
-        child: MaterialApp(
-          theme: AppTheme.dark(),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(textScaler: const TextScaler.linear(1.35)),
-            child: child!,
+    Future<void> pumpTheme(ThemeData theme) => tester.pumpWidget(
+          AppLocaleScope(
+            controller: AppLocaleController.instance,
+            child: MaterialApp(
+              theme: theme,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(1.35)),
+                child: child!,
+              ),
+              home: const SettingsPage(),
+            ),
           ),
-          home: const SettingsPage(),
-        ),
-      ),
-    );
+        );
+    await pumpTheme(AppTheme.dark());
     await tester.pumpAndSettle();
     final card = find.byKey(const ValueKey('settings_connection_card'));
     expect(card, findsOneWidget);
+    final rules = find.text('Rules');
+    final logs = find.text('Controller logs');
+    expect(rules, findsOneWidget);
+    expect(logs, findsOneWidget);
+    expect(tester.getCenter(rules).dy, lessThan(tester.getCenter(logs).dy));
+    expect(find.descendant(of: card, matching: find.text('Controller logs')),
+        findsNothing);
     expect(
       find.descendant(of: card, matching: find.byType(TextField)),
-      findsNWidgets(6),
+      findsNothing,
     );
     final switchButton = find.byKey(const ValueKey('settings_switch_device'));
     final switchMaterial =
         find.descendant(of: switchButton, matching: find.byType(TextButton));
     final switchControl = tester.widget<TextButton>(switchMaterial);
-    expect(switchControl.style!.splashFactory, NoSplash.splashFactory);
+    expect(switchControl.style!.splashFactory, isA<AppRippleFactory>());
     expect(switchControl.style!.overlayColor!.resolve({WidgetState.pressed}),
         Colors.transparent);
     expect(find.descendant(of: switchButton, matching: find.byType(Icon)),
@@ -283,6 +291,23 @@ void main() {
     await showOffice();
     final officeTile =
         find.ancestor(of: office, matching: find.byType(ListTile));
+    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+      await pumpTheme(theme);
+      await tester.pumpAndSettle();
+      final context = tester.element(officeTile);
+      expect(Theme.of(context).brightness, theme.brightness);
+      final background = theme.bottomSheetTheme.modalBackgroundColor;
+      expect(
+          context.findAncestorWidgetOfExactType<Material>()!.color, background);
+      final sheet =
+          find.ancestor(of: picker, matching: find.byType(BottomSheet));
+      expect(
+          tester.widget<BottomSheet>(sheet).backgroundColor ??
+              Theme.of(tester.element(sheet))
+                  .bottomSheetTheme
+                  .modalBackgroundColor,
+          background);
+    }
     final tapPoint = tester.getCenter(officeTile);
     await tester.drag(officeTile, const Offset(-140, 0));
     await tester.pumpAndSettle();
@@ -296,18 +321,41 @@ void main() {
     expect(current.host, 'router.local:9095');
     expect(current.sshPort, 2222);
     expect(find.text('Switched to Office'), findsNothing);
+    final expand = find.byKey(const ValueKey('settings_controller_expand'));
+    final collapsedHeight = tester.getSize(card).height;
+    await tester.tap(expand);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 140));
+    final animatedHeight = tester.getSize(card).height;
+    await tester.pumpAndSettle();
+    expect(animatedHeight, greaterThan(collapsedHeight));
+    expect(tester.getSize(card).height, greaterThan(animatedHeight));
+    expect(find.text('Controller logs'), findsOneWidget);
     final controllerName = find.descendant(
       of: card,
       matching: find.byKey(const ValueKey('controller_name_field')),
     );
     expect(tester.widget<TextField>(controllerName).controller?.text, 'Office');
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+    expect(controllerName, findsNothing);
+    expect(find.descendant(of: card, matching: find.text('Office')),
+        findsOneWidget);
+    final summary = find.byKey(const ValueKey('settings_controller_summary'));
+    expect(tester.widget<Text>(summary).data, startsWith('router.local · '));
     final connection = ControllerConnectionState.instance;
     connection.reportOffline(connection.observe());
     await tester.pump();
     expect(
-      find.descendant(of: card, matching: find.text('Device offline')),
-      findsOneWidget,
+      find.descendant(of: card, matching: find.byTooltip('Device offline')),
+      findsNothing,
     );
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: card, matching: find.text('Device offline')),
+        findsOneWidget);
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
 
     await openPicker();
     expect(tester.widget<ListTile>(tile(current.id)).selected, isTrue);

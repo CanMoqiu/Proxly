@@ -5,7 +5,7 @@ import '../../l10n/app_locale.dart';
 import '../../theme/app_theme.dart';
 import '../adaptive_ui.dart';
 import '../../services/clash_config_file_service.dart';
-import 'operation_button.dart';
+
 import 'dashboard_button_style.dart';
 
 class CurrentYamlCard extends StatelessWidget {
@@ -43,11 +43,7 @@ class CurrentYamlCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: cardBorder, width: 0.5),
-      ),
+      decoration: AppControlLayout.group(cardBg),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -63,11 +59,8 @@ class CurrentYamlCard extends StatelessWidget {
                       dashboardCardTitle(DashboardCardId.currentYaml),
                       alignment: Alignment.centerLeft,
                       textAlign: TextAlign.left,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: textColor,
-                      ),
+                      style:
+                          AppControlLayout.heading.copyWith(color: textColor),
                     ),
                     const SizedBox(height: 16),
                     Row(
@@ -126,12 +119,13 @@ class CurrentYamlCard extends StatelessWidget {
           const SizedBox(height: 16),
           Row(children: [
             Expanded(
-                child: DashboardOperationButton(
+                child: AppActionButton(
               key: const ValueKey('current_config_switch'),
-              label: tr(switching ? '处理中' : '切换配置'),
-              icon: Icons.swap_horiz_rounded,
-              enabled: !operationBusy && !loading,
-              onTap: onSwitch,
+              onPressed: operationBusy || loading ? null : onSwitch,
+              style: DashboardButtonStyle.action,
+              icon: const Icon(Icons.swap_horiz_rounded,
+                  size: DashboardButtonStyle.iconSize),
+              child: AdaptiveSingleLineText(tr(switching ? '处理中' : '切换配置')),
             )),
             const SizedBox(width: DashboardButtonStyle.spacing),
             Expanded(

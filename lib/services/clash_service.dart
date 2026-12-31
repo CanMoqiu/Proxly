@@ -60,12 +60,51 @@ class ProviderTraffic {
   final int total;
   final int? expire;
 
+  static ProviderTraffic? fromProvider(String name, Object? data) {
+    if (data is! Map || data['subscriptionInfo'] is! Map) return null;
+    final traffic = data['subscriptionInfo'] as Map;
+    return ProviderTraffic(
+      name: name,
+      used: _readTrafficBytes(traffic['Upload'] ?? traffic['upload']) +
+          _readTrafficBytes(traffic['Download'] ?? traffic['download']),
+      total: _readTrafficBytes(traffic['Total'] ?? traffic['total']),
+      expire: _readOptionalInt(traffic['Expire'] ?? traffic['expire']),
+    );
+  }
+
   const ProviderTraffic({
     required this.name,
     required this.used,
     required this.total,
     this.expire,
   });
+
+  static int _readTrafficBytes(dynamic value) {
+    if (value is num) {
+      return value.isFinite && value > 0 ? value.toInt() : 0;
+    }
+    if (value is String) {
+      final parsed = num.tryParse(value.trim());
+      return parsed != null && parsed.isFinite && parsed > 0
+          ? parsed.toInt()
+          : 0;
+    }
+    return 0;
+  }
+
+  static int? _readOptionalInt(dynamic value) {
+    if (value == null) return null;
+    if (value is num) {
+      return value.isFinite && value >= 0 ? value.toInt() : null;
+    }
+    if (value is String) {
+      final parsed = num.tryParse(value.trim());
+      return parsed != null && parsed.isFinite && parsed >= 0
+          ? parsed.toInt()
+          : null;
+    }
+    return null;
+  }
 
   bool get isUnlimited => total <= 0 && expire == 0;
 
@@ -112,6 +151,14 @@ class ConnectionEntry {
   final int download;
   final int apiUpSpeed;
   final int apiDownSpeed;
+  final Map<String, dynamic> raw;
+
+  String get inboundUser {
+    final metadata = raw['metadata'];
+    final value = metadata is Map ? metadata['inboundUser'] : null;
+    if (value is String && value.isNotEmpty) return value;
+    return inboundName.isNotEmpty ? inboundName : inboundPort;
+  }
 
   const ConnectionEntry({
     required this.id,
@@ -138,8 +185,26 @@ class ConnectionEntry {
     required this.download,
     required this.apiUpSpeed,
     required this.apiDownSpeed,
+    this.raw = const {},
   });
 }
+
+typedef ClashRule = ({
+  int position,
+  String type,
+  String payload,
+  String policy,
+  int? size,
+  bool disabled
+});
+
+typedef ClashRuleProvider = ({
+  String name,
+  String behavior,
+  String vehicle,
+  int? count,
+  DateTime? updatedAt,
+});
 
 class ClashService {
   static ClashService? _instance;
@@ -198,6 +263,26 @@ class ClashService {
           ? ConnectionSettingsStore.instance.runRemoteOperation(action)
           : action();
 
+  Future<WebSocket> openLogs() async {
+    final store = ConnectionSettingsStore.instance;
+    final generation = store.deviceGeneration;
+    await ensureConfigLoaded();
+    final config = _config;
+    if (config == null || store.isDemo) {
+      throw StateError('Controller logs unavailable');
+    }
+    final socket = await WebSocket.connect(
+      Uri.parse('ws://${config.host}/logs')
+          .replace(queryParameters: {'level': 'debug'}).toString(),
+      headers: config.headers,
+    );
+    if (generation != store.deviceGeneration) {
+      await socket.close();
+      throw StateError('Controller changed');
+    }
+    return socket;
+  }
+
   Future<void> flushDnsCache() =>
       _flushCache('/cache/dns/flush', '当前 Clash 内核不支持清理 DNS 缓存');
 
@@ -209,9 +294,12 @@ class ClashService {
         if (identical(this, _instance)) await ensureConfigLoaded();
         if (_config == null) throw Exception(tr('未配置 Clash 地址'));
         final uri = Uri.parse('http://${_config!.host}$path');
-        final response = await _client
-            .post(uri, headers: _config!.headers)
-            .timeout(const Duration(seconds: 5));
+        final response = await _sendControllerRequest(
+          'POST',
+          uri,
+          _config!.headers,
+          timeout: const Duration(seconds: 5),
+        );
         if (response.statusCode >= 200 && response.statusCode < 300) return;
         if (response.statusCode == 401 || response.statusCode == 403) {
           throw Exception(tr('Token 错误'));
@@ -220,6 +308,54 @@ class ClashService {
           throw Exception(tr(unsupportedMessage));
         }
         throw Exception(tr('请求失败 ${response.statusCode}'));
+      });
+
+  Future<Map<String, dynamic>> proxyCatalog() =>
+      _get('/proxies', (data) => data['proxies'] as Map<String, dynamic>);
+
+  Future<Map<String, dynamic>> proxyProviders() => _get('/providers/proxies',
+      (data) => data['providers'] as Map<String, dynamic>);
+
+  String _panelSegment(String value) {
+    if (value.isEmpty || value == '.' || value == '..') {
+      throw const FormatException('Invalid controller resource');
+    }
+    return Uri.encodeComponent(value);
+  }
+
+  Future<Map<String, dynamic>> testProxyDelay(String name,
+      {bool group = false,
+      bool batch = false,
+      String? provider,
+      bool direct = false}) {
+    final resource = _panelSegment(name);
+    final path = provider != null
+        ? '/providers/proxies/${_panelSegment(provider)}/$resource/healthcheck'
+        : '/${group ? 'group' : 'proxies'}/$resource/delay';
+    final url = Uri.encodeQueryComponent(direct
+        ? 'https://connectivitycheck.platform.hicloud.com/generate_204'
+        : 'https://www.gstatic.com/generate_204');
+    final timeout = batch ? 2000 : 5000;
+    return _getParsed('$path?timeout=$timeout&url=$url',
+        (response) => jsonDecode(response.body) as Map<String, dynamic>,
+        timeout: Duration(milliseconds: timeout + 3000));
+  }
+
+  Future<void> selectProxy(String group, String node) =>
+      _putProxy('/proxies/${_panelSegment(group)}', {'name': node});
+
+  Future<void> updateProxyProvider(String name) =>
+      _putProxy('/providers/proxies/${_panelSegment(name)}', null);
+
+  Future<void> _putProxy(String path, Map<String, String>? data) =>
+      _remote(() async {
+        await ensureConfigLoaded();
+        final config = _requireControllerConfig();
+        final response = await _sendControllerRequest(
+            'PUT', Uri.parse('http://${config.host}$path'), config.headers,
+            body: data == null ? null : jsonEncode(data),
+            timeout: const Duration(seconds: 20));
+        _ensureControllerSuccess(response);
       });
 
   Future<String> getProxyMode() async {
@@ -258,11 +394,10 @@ class ClashService {
         final config = _requireControllerConfig();
         final uri = Uri.parse('http://${config.host}/configs');
         final response = await _sendControllerRequest(
-          () => _client.patch(
-            uri,
-            headers: config.headers,
-            body: jsonEncode(body),
-          ),
+          'PATCH',
+          uri,
+          config.headers,
+          body: jsonEncode(body),
         );
         _ensureControllerSuccess(response);
       });
@@ -274,28 +409,87 @@ class ClashService {
           queryParameters: const {'force': 'true'},
         );
         final response = await _sendControllerRequest(
-          () => _client.put(
-            uri,
-            headers: config.headers,
-            body: jsonEncode(body),
-          ),
+          'PUT',
+          uri,
+          config.headers,
+          body: jsonEncode(body),
         );
         _ensureControllerSuccess(response);
       });
+
+  Future<List<ClashRule>> rules() => _getParsed('/rules', (response) {
+        final bytes = response.bodyBytes;
+        return bytes.length >= 64 * 1024
+            ? compute(_parseRules, bytes, debugLabel: 'controller-rules')
+            : _parseRules(bytes);
+      });
+
+  static List<ClashRule> _parseRules(List<int> bytes) {
+    final decoded = jsonDecode(utf8.decode(bytes));
+    if (decoded is! Map || decoded['rules'] is! List) {
+      throw const FormatException('Invalid rules response');
+    }
+    return [
+      for (final (index, row) in (decoded['rules'] as List).indexed)
+        if (row case {'type': final String type})
+          (
+            position: index + 1,
+            type: type,
+            payload: _ruleString(row['payload']),
+            policy: _rulePolicy(_ruleString(row['proxy'])),
+            size: row['size'] is int ? row['size'] as int : null,
+            disabled: row['extra'] is Map
+                ? row['extra']['disabled'] == true
+                : row['disabled'] == true,
+          ),
+    ];
+  }
+
+  Future<List<ClashRuleProvider>> ruleProviders() =>
+      _get('/providers/rules', (data) {
+        final providers = data['providers'];
+        if (providers is! Map) {
+          throw const FormatException('Invalid rule providers response');
+        }
+        return [
+          for (final entry in providers.entries)
+            if (entry.key is String && entry.value is Map)
+              (
+                name: entry.key as String,
+                behavior: _ruleString(entry.value['behavior']),
+                vehicle: _ruleString(entry.value['vehicleType']),
+                count: entry.value['ruleCount'] is int
+                    ? entry.value['ruleCount'] as int
+                    : null,
+                updatedAt:
+                    DateTime.tryParse(_ruleString(entry.value['updatedAt'])),
+              ),
+        ];
+      });
+
+  static String _ruleString(Object? value) => value is String ? value : '';
+
+  static String _rulePolicy(String value) =>
+      value.startsWith('route(') && value.endsWith(')')
+          ? value.substring(6, value.length - 1)
+          : value;
 
   Future<T> _get<T>(String path, T Function(Map<String, dynamic>) parser) =>
       _getParsed(path, (response) => parser(jsonDecode(response.body)));
 
   Future<T> _getParsed<T>(
-      String path, FutureOr<T> Function(http.Response) parser) async {
+      String path, FutureOr<T> Function(http.Response) parser,
+      {Duration timeout = const Duration(seconds: 5)}) async {
     await ensureConfigLoaded();
     final config = _requireControllerConfig();
     final uri = Uri.parse('http://${config.host}$path');
     final store = ConnectionSettingsStore.instance;
     final generation = store.deviceGeneration;
     final response = await _sendControllerRequest(
-      () => _client.get(uri, headers: config.headers),
-      timeout: const Duration(seconds: 5),
+      'GET',
+      uri,
+      config.headers,
+      timeout: timeout,
     );
     if (response.statusCode != 200) _throwControllerResponse(response);
     final result = await parser(response);
@@ -312,7 +506,10 @@ class ClashService {
   }
 
   Future<http.Response> _sendControllerRequest(
-    Future<http.Response> Function() request, {
+    String method,
+    Uri uri,
+    Map<String, String> headers, {
+    String? body,
     Duration timeout = const Duration(seconds: 8),
   }) async {
     final connection =
@@ -321,7 +518,19 @@ class ClashService {
     final store = ConnectionSettingsStore.instance;
     final generation = store.deviceGeneration;
     try {
-      final response = await request().timeout(timeout);
+      final abort = Completer<void>();
+      final request =
+          http.AbortableRequest(method, uri, abortTrigger: abort.future)
+            ..followRedirects = false
+            ..headers.addAll(headers);
+      if (body != null) request.body = body;
+      final response = await _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(timeout, onTimeout: () {
+        abort.complete();
+        throw TimeoutException('Controller request timed out');
+      });
       if (connection != null) store.requireDeviceGeneration(generation);
       if (observation != null) {
         connection!.reportStatus(observation, response.statusCode);
@@ -509,6 +718,7 @@ class ClashService {
           download: download,
           apiUpSpeed: apiUpSpeed,
           apiDownSpeed: apiDownSpeed,
+          raw: Map<String, dynamic>.unmodifiable(c),
         );
       }).toList(),
     };
@@ -517,10 +727,12 @@ class ClashService {
   Future<void> closeConnection(String id) => _remote(() async {
         await ensureConfigLoaded();
         final config = _requireControllerConfig();
-        final uri = Uri.parse(
-            'http://${config.host}/connections/${Uri.encodeComponent(id)}');
+        final uri =
+            Uri.parse('http://${config.host}/connections/${_panelSegment(id)}');
         final response = await _sendControllerRequest(
-          () => _client.delete(uri, headers: config.headers),
+          'DELETE',
+          uri,
+          config.headers,
           timeout: const Duration(seconds: 5),
         );
         _ensureControllerSuccess(response);
@@ -530,9 +742,12 @@ class ClashService {
         if (identical(this, _instance)) await ensureConfigLoaded();
         if (_config == null) throw Exception(tr('未配置 Clash 地址'));
         final uri = Uri.parse('http://${_config!.host}/connections');
-        final response = await _client
-            .delete(uri, headers: _config!.headers)
-            .timeout(const Duration(seconds: 5));
+        final response = await _sendControllerRequest(
+          'DELETE',
+          uri,
+          _config!.headers,
+          timeout: const Duration(seconds: 5),
+        );
         if (response.statusCode >= 200 && response.statusCode < 300) return;
         if (response.statusCode == 401) {
           throw Exception(tr('Token 错误'));
@@ -567,57 +782,13 @@ class ClashService {
         final providers = data['providers'] as Map<String, dynamic>? ?? {};
         final result = <ProviderTraffic>[];
         providers.forEach((name, value) {
-          if (value is! Map<String, dynamic>) return;
-          final traffic = value['subscriptionInfo'];
-          if (traffic is! Map) return;
-
-          final upload =
-              _readTrafficBytes(traffic['Upload'] ?? traffic['upload']);
-          final download =
-              _readTrafficBytes(traffic['Download'] ?? traffic['download']);
-          final total = _readTrafficBytes(traffic['Total'] ?? traffic['total']);
-          final expire =
-              _readOptionalInt(traffic['Expire'] ?? traffic['expire']);
-          result.add(
-            ProviderTraffic(
-              name: name,
-              used: upload + download,
-              total: total,
-              expire: expire,
-            ),
-          );
+          final traffic = ProviderTraffic.fromProvider(name, value);
+          if (traffic != null) result.add(traffic);
         });
         return result;
       });
     } catch (_) {
       return [];
     }
-  }
-
-  static int _readTrafficBytes(dynamic value) {
-    if (value is num) {
-      return value.isFinite && value > 0 ? value.toInt() : 0;
-    }
-    if (value is String) {
-      final parsed = num.tryParse(value.trim());
-      return parsed != null && parsed.isFinite && parsed > 0
-          ? parsed.toInt()
-          : 0;
-    }
-    return 0;
-  }
-
-  static int? _readOptionalInt(dynamic value) {
-    if (value == null) return null;
-    if (value is num) {
-      return value.isFinite && value >= 0 ? value.toInt() : null;
-    }
-    if (value is String) {
-      final parsed = num.tryParse(value.trim());
-      return parsed != null && parsed.isFinite && parsed >= 0
-          ? parsed.toInt()
-          : null;
-    }
-    return null;
   }
 }

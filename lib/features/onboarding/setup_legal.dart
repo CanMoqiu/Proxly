@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../theme/app_theme.dart';
 import '../../widgets/app_buttons.dart';
 import '../../l10n/app_locale.dart';
 import '../../widgets/adaptive_ui.dart';
@@ -96,7 +97,7 @@ class _LegalLinks extends StatelessWidget {
             : tr(document.title)): document,
     };
     final pattern = RegExp(labels.keys.map(RegExp.escape).join('|'));
-    final primary = Theme.of(context).colorScheme.primary;
+    final primary = Theme.of(context).colorScheme.normalAction.text;
     final buttonStyle = TextButton.styleFrom(
       foregroundColor: primary,
       textStyle: style ?? DefaultTextStyle.of(context).style,
@@ -105,12 +106,6 @@ class _LegalLinks extends StatelessWidget {
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.standard,
       animationDuration: Duration.zero,
-    ).copyWith(
-      overlayColor: WidgetStateProperty.resolveWith(
-        (states) => states.contains(WidgetState.focused)
-            ? primary.withValues(alpha: .12)
-            : Colors.transparent,
-      ),
     );
 
     final spans = <InlineSpan>[];
@@ -124,7 +119,6 @@ class _LegalLinks extends StatelessWidget {
         baseline: TextBaseline.alphabetic,
         child: AppActionButton(
           variant: AppButtonVariant.text,
-          showPressFeedback: false,
           key: ValueKey('setup_legal_${document.name}'),
           style: buttonStyle,
           onPressed: () => document.open(context, locale),

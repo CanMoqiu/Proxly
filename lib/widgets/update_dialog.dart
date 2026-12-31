@@ -76,10 +76,18 @@ class _UpdateDialogState extends State<UpdateDialog> {
           _progress = 0;
         });
         try {
+          final refresh = Stopwatch()..start();
           void onProgress(double progress) {
-            if (mounted && !_cancelled.value) {
-              setState(() => _progress = progress);
+            if (!mounted || _cancelled.value || progress == _progress) return;
+            if (progress > 0 &&
+                progress < 1 &&
+                _progress > 0 &&
+                progress > _progress &&
+                refresh.elapsedMilliseconds < 100) {
+              return;
             }
+            refresh.reset();
+            setState(() => _progress = progress);
           }
 
           final info = widget.info;
@@ -246,7 +254,6 @@ class _AvailableContent extends StatelessWidget {
       );
     }
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final palette = AppPalette.of(context);
 
     final mdStyle = MarkdownStyleSheet(
@@ -271,12 +278,11 @@ class _AvailableContent extends StatelessWidget {
       code: TextStyle(
         fontSize: 12,
         fontFamily: 'monospace',
-        color: isDark ? const Color(0xFFCE9178) : const Color(0xFFAF4B4B),
-        backgroundColor:
-            isDark ? const Color(0xFF2D2D2D) : const Color(0xFFF3F3F3),
+        color: Theme.of(context).colorScheme.primary,
+        backgroundColor: palette.inputBackground,
       ),
       codeblockDecoration: BoxDecoration(
-        color: isDark ? const Color(0xFF2D2D2D) : const Color(0xFFF3F3F3),
+        color: palette.inputBackground,
         borderRadius: BorderRadius.circular(6),
       ),
       listBullet: TextStyle(fontSize: 13, color: hintColor),

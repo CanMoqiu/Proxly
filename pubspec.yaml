@@ -2,7 +2,7 @@ name: proxly
 description: "Clash proxy monitor and control panel."
 publish_to: 'none'
 
-version: 26.14.0+43
+version: 26.15.0+44
 
 environment:
   sdk: ^3.6.2
@@ -30,6 +30,8 @@ dependencies:
   re_editor: ^0.10.0
   re_highlight: ^0.0.3
   pinyin: 3.3.0
+  liquid_glass_widgets: 1.10.0
+  yaml: ^3.1.3
 
 dev_dependencies:
   integration_test:

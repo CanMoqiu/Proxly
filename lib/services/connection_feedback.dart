@@ -22,6 +22,12 @@ class ConnectionFeedback {
     return '读取控制器数据失败，请重试。';
   }
 
+  static String testFailure(Object error) => switch (error) {
+        StateError(message: 'unauthorized') => '密钥验证失败，请检查后重试',
+        FormatException() => '控制器响应无效，请检查端口。',
+        _ => unavailable,
+      };
+
   static String get unavailable => AppPlatform.isIOS
       ? '请检查控制器地址、网络连接，以及系统设置中的 Proxly 局域网权限。'
       : '无法连接控制器，请检查地址和端口';

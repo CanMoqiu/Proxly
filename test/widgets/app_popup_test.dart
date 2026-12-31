@@ -12,11 +12,7 @@ void main() {
     testWidgets('dialog actions follow the control colors, dark=$dark',
         (tester) async {
       final theme = dark ? AppTheme.dark() : AppTheme.light();
-      for (final variant in [
-        AppButtonVariant.primary,
-        AppButtonVariant.caution,
-        AppButtonVariant.danger
-      ]) {
+      for (final variant in AppButtonVariant.values) {
         await tester.pumpWidget(MaterialApp(
             theme: theme,
             home: Scaffold(
@@ -35,18 +31,25 @@ void main() {
             .style
             ?.color);
         expect(foreground('Title'), theme.colorScheme.onSurface);
-        final button = tester.widget<FilledButton>(
-            find.byWidgetPredicate((w) => w is FilledButton));
-        final fill = button.style?.backgroundColor?.resolve({});
+        final button = tester.widget<ButtonStyleButton>(
+            find.byWidgetPredicate((w) => w is ButtonStyleButton));
+        for (final states in [
+          <WidgetState>{},
+          {WidgetState.disabled}
+        ]) {
+          expect(button.style!.backgroundColor!.resolve(states),
+              Colors.transparent);
+          expect(button.style!.shape!.resolve(states),
+              AppControlLayout.buttonShape);
+          expect(button.style!.side!.resolve(states), BorderSide.none);
+        }
         if (variant == AppButtonVariant.caution) {
-          expect(
-              fill, dark ? const Color(0xfff6b94b) : const Color(0xffd97706));
-          expect(foreground('OK'), dark ? Colors.black : Colors.white);
-        } else if (variant == AppButtonVariant.danger) {
-          expect(fill, theme.colorScheme.error);
-          expect(foreground('OK'), theme.colorScheme.onError);
+          expect(foreground('OK'), theme.colorScheme.restartAction.text);
+        } else if (variant == AppButtonVariant.danger ||
+            variant == AppButtonVariant.dangerText) {
+          expect(foreground('OK'), theme.colorScheme.deleteAction.text);
         } else {
-          expect(fill, isNull);
+          expect(foreground('OK'), theme.colorScheme.primary);
         }
       }
     });

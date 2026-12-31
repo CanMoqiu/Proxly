@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -30,6 +32,59 @@ class AdaptiveContent extends StatelessWidget {
   }
 }
 
+class SettingsSection extends StatelessWidget {
+  const SettingsSection({
+    super.key,
+    required this.title,
+    required this.children,
+    this.dividerIndent = AppControlLayout.inset,
+  });
+  final String title;
+  final List<Widget> children;
+  final double dividerIndent;
+
+  @override
+  Widget build(BuildContext context) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    final palette = AppPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding:
+              const EdgeInsets.fromLTRB(16, AppControlLayout.sectionGap, 16, 8),
+          child: Semantics(
+            header: true,
+            child: Text(title,
+                style: AppControlLayout.heading
+                    .copyWith(color: palette.textPrimary)),
+          ),
+        ),
+        Material(
+          color: palette.surface,
+          shape: AppControlLayout.groupShape,
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (index, child) in children.indexed) ...[
+                if (index > 0)
+                  Divider(
+                      height: 1,
+                      thickness: .5,
+                      indent: dividerIndent,
+                      endIndent: AppControlLayout.inset,
+                      color: palette.border),
+                child,
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class AdaptiveScrollPadding {
   AdaptiveScrollPadding._();
 
@@ -40,7 +95,10 @@ class AdaptiveScrollPadding {
     double right = AppControlLayout.inset,
     double bottom = AppControlLayout.sectionGap,
   }) {
-    final safeBottom = MediaQuery.of(context).viewPadding.bottom;
+    final media = MediaQuery.of(context);
+    final safeBottom = media.padding.bottom > media.viewPadding.bottom
+        ? media.padding.bottom
+        : media.viewPadding.bottom;
     return EdgeInsets.fromLTRB(left, top, right, bottom + safeBottom);
   }
 }
@@ -99,15 +157,23 @@ class AppSelectionPicker extends StatelessWidget {
       {super.key,
       required this.label,
       this.icon,
+      this.leading,
       required this.tooltip,
       required this.onTap,
       this.compact = false,
+      this.fillWidth = false,
+      this.showSelectIndicator = false,
+      this.minVisibleHeight = 0,
       this.borderColor});
   final String label, tooltip;
   final IconData? icon;
+  final Widget? leading;
   final VoidCallback? onTap;
   final Color? borderColor;
   final bool compact;
+  final bool fillWidth;
+  final bool showSelectIndicator;
+  final double minVisibleHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -123,9 +189,12 @@ class AppSelectionPicker extends StatelessWidget {
             child: Material(
               type: MaterialType.transparency,
               child: AppInkWell(
+                ripple: AppRipple.outlined,
                 borderRadius: BorderRadius.circular(12),
                 onTap: onTap,
                 child: Container(
+                  width: fillWidth ? double.infinity : null,
+                  constraints: BoxConstraints(minHeight: minVisibleHeight),
                   padding: EdgeInsets.symmetric(
                       horizontal: compact ? 8 : 10, vertical: compact ? 8 : 9),
                   decoration: BoxDecoration(
@@ -133,33 +202,206 @@ class AppSelectionPicker extends StatelessWidget {
                           color: borderColor ??
                               foreground.withValues(alpha: 0.18)),
                       borderRadius: BorderRadius.circular(12)),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    if (icon != null) ...[
-                      Icon(icon,
-                          size: AppControlLayout.compactIcon,
-                          color: foreground),
-                      const SizedBox(width: AppControlLayout.inlineGap),
-                    ],
-                    Flexible(
-                        child: Transform.translate(
-                      // Offset the CJK fallback glyphs within their line box.
-                      offset: Offset(0, _hanText.hasMatch(label) ? -1 : 0),
-                      child: AdaptiveSingleLineText(label,
-                          style: TextStyle(
-                              fontSize: 12,
-                              letterSpacing: 0,
-                              color: foreground),
-                          alignment: AlignmentDirectional.centerStart,
-                          textAlign: TextAlign.start),
-                    )),
-                    const SizedBox(width: AppControlLayout.compactGap),
-                    AppPickerChevron(color: foreground),
-                  ]),
+                  child: Row(
+                      mainAxisAlignment: fillWidth
+                          ? MainAxisAlignment.spaceBetween
+                          : MainAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (leading != null || icon != null) ...[
+                          leading ??
+                              Icon(icon,
+                                  size: AppControlLayout.compactIcon,
+                                  color: foreground),
+                          const SizedBox(width: AppControlLayout.inlineGap),
+                        ],
+                        Flexible(
+                            child: Transform.translate(
+                          // Offset the CJK fallback glyphs within their line box.
+                          offset: Offset(0, _hanText.hasMatch(label) ? -1 : 0),
+                          child: AdaptiveSingleLineText(label,
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  letterSpacing: 0,
+                                  color: foreground),
+                              alignment: AlignmentDirectional.centerStart,
+                              textAlign: TextAlign.start),
+                        )),
+                        const SizedBox(width: AppControlLayout.compactGap),
+                        if (showSelectIndicator)
+                          Icon(Icons.unfold_more_rounded,
+                              size: 18, color: foreground)
+                        else
+                          AppPickerChevron(color: foreground),
+                      ]),
                 ),
               ),
             ),
           ),
         ));
+  }
+}
+
+/// A single-value picker with a nearby menu and a checked current option.
+
+class AppSelect<T extends Object> extends StatelessWidget {
+  const AppSelect({
+    super.key,
+    required this.options,
+    required this.value,
+    required this.tooltip,
+    required this.onChanged,
+    this.placeholder = '',
+    this.triggerLabel,
+    this.icon,
+    this.compact = false,
+    this.fillWidth = false,
+    this.fitLongestOption = false,
+    this.allowReselect = false,
+    this.minVisibleHeight = 0,
+  });
+
+  final Map<T, String> options;
+  final T? value;
+  final String tooltip, placeholder;
+  final String? triggerLabel;
+  final ValueChanged<T>? onChanged;
+  final IconData? icon;
+  final bool compact, fillWidth, fitLongestOption;
+  final bool allowReselect;
+  final double minVisibleHeight;
+
+  double _longestLabelWidth(BuildContext context, TextStyle style) {
+    final painter = TextPainter(
+      maxLines: 1,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    var width = 0.0;
+    for (final label in [placeholder, ...options.values]) {
+      painter.text = TextSpan(text: label, style: style);
+      painter.layout();
+      width = math.max(width, painter.width);
+    }
+    painter.dispose();
+    return width.ceilToDouble();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final enabled = onChanged != null && options.isNotEmpty;
+    final screen = MediaQuery.sizeOf(context);
+    final insets = MediaQuery.paddingOf(context);
+    final maximumMenuWidth =
+        math.max(0.0, math.min(280.0, screen.width - insets.horizontal - 16));
+    final menuWidth = (_longestLabelWidth(context,
+                theme.textTheme.labelLarge ?? const TextStyle(fontSize: 14)) +
+            64)
+        .clamp(math.min(148.0, maximumMenuWidth), maximumMenuWidth)
+        .toDouble();
+    final maxHeight = (screen.height * .45).clamp(72.0, 320.0);
+    return MenuAnchor(
+      consumeOutsideTap: true,
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(scheme.surface),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+        shadowColor:
+            WidgetStatePropertyAll(scheme.shadow.withValues(alpha: .23)),
+        elevation: const WidgetStatePropertyAll(3),
+        shape: const WidgetStatePropertyAll(AppControlLayout.buttonShape),
+      ),
+      menuChildren: [
+        SizedBox(
+          width: menuWidth,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: SingleChildScrollView(
+              primary: false,
+              padding: const EdgeInsets.all(4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final entry in options.entries)
+                    Semantics(
+                      selected: entry.key == value,
+                      child: MenuItemButton(
+                        style: ButtonStyle(
+                          minimumSize:
+                              const WidgetStatePropertyAll(Size(0, 48)),
+                          foregroundColor: WidgetStatePropertyAll(
+                              entry.key == value
+                                  ? scheme.primary
+                                  : scheme.onSurface),
+                          enableFeedback: false,
+                        ),
+                        onPressed: () {
+                          if (allowReselect || entry.key != value) {
+                            onChanged?.call(entry.key);
+                          }
+                        },
+                        trailingIcon: entry.key == value
+                            ? Icon(Icons.check_rounded,
+                                size: 16, color: scheme.primary)
+                            : null,
+                        child: Text(entry.value,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+      builder: (anchorContext, controller, _) {
+        final picker = AppSelectionPicker(
+          label: triggerLabel ?? options[value] ?? placeholder,
+          tooltip: tooltip,
+          icon: icon,
+          compact: compact,
+          fillWidth: fillWidth || fitLongestOption,
+          minVisibleHeight: minVisibleHeight,
+          showSelectIndicator: true,
+          onTap: enabled
+              ? () {
+                  if (controller.isOpen) {
+                    controller.close();
+                    return;
+                  }
+                  final anchor = anchorContext.findRenderObject()! as RenderBox;
+                  final center =
+                      anchor.localToGlobal(anchor.size.center(Offset.zero));
+                  final alignRight = center.dx >= screen.width / 2;
+                  controller.open(
+                      position: Offset(
+                          alignRight ? anchor.size.width - menuWidth : 0,
+                          anchor.size.height + 4));
+                }
+              : null,
+        );
+        if (!fitLongestOption) return picker;
+        final labelWidth = _longestLabelWidth(
+            context,
+            DefaultTextStyle.of(context)
+                .style
+                .copyWith(fontSize: 12, letterSpacing: 0));
+        final iconWidth = icon == null
+            ? 0
+            : AppControlLayout.compactIcon + AppControlLayout.inlineGap;
+        return SizedBox(
+          width: labelWidth +
+              iconWidth +
+              18 +
+              AppControlLayout.compactGap +
+              (compact ? 16 : 20),
+          child: picker,
+        );
+      },
+    );
   }
 }
 
@@ -377,6 +619,7 @@ class AdaptiveOptionGroup extends StatelessWidget {
   final double spacing;
   final double minimumFontSize;
   final double reservedItemWidth;
+  final WidgetBuilder? horizontalBuilder;
 
   const AdaptiveOptionGroup({
     super.key,
@@ -385,6 +628,7 @@ class AdaptiveOptionGroup extends StatelessWidget {
     this.spacing = 8,
     this.minimumFontSize = 10.5,
     this.reservedItemWidth = 54,
+    this.horizontalBuilder,
   }) : assert(labels.length == children.length);
 
   bool _fitsHorizontally(BuildContext context, double maxWidth) {
@@ -412,6 +656,7 @@ class AdaptiveOptionGroup extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         if (_fitsHorizontally(context, constraints.maxWidth)) {
+          if (horizontalBuilder case final builder?) return builder(context);
           return Row(
             children: [
               for (var i = 0; i < children.length; i++) ...[
@@ -464,7 +709,7 @@ class AdaptiveSelectionButton extends StatelessWidget {
     final primary = Theme.of(context).colorScheme.primary;
     final palette = AppPalette.of(context);
     final foreground = selected
-        ? primary
+        ? Theme.of(context).colorScheme.onPrimaryContainer
         : enabled
             ? palette.textSecondary
             : palette.textDisabled;
@@ -482,20 +727,16 @@ class AdaptiveSelectionButton extends StatelessWidget {
         ),
         decoration: BoxDecoration(
           color: selected
-              ? primary.withValues(
-                  alpha: Theme.of(context).brightness == Brightness.dark
-                      ? 0.08
-                      : 0.12,
-                )
+              ? Theme.of(context).colorScheme.primaryContainer
               : enabled
                   ? Colors.transparent
                   : palette.inputBackground,
           border: Border.all(
-            color: selected
-                ? primary
-                : showUnselectedBorder
-                    ? palette.border
-                    : Colors.transparent,
+            color: !showUnselectedBorder
+                ? Colors.transparent
+                : selected
+                    ? primary
+                    : palette.border,
             width: selected ? 1.2 : 1,
           ),
           borderRadius: BorderRadius.circular(cornerRadius),
@@ -503,6 +744,7 @@ class AdaptiveSelectionButton extends StatelessWidget {
         child: Material(
           type: MaterialType.transparency,
           child: AppInkWell(
+            ripple: AppRipple.outlined,
             onTap: enabled ? onTap : null,
             borderRadius: BorderRadius.circular(cornerRadius),
             child: Padding(
@@ -541,7 +783,7 @@ class ThemeModeSelector extends StatelessWidget {
   final bool isDark;
   final String lightLabel;
   final String darkLabel;
-  final String followSystemLabel;
+  final String? followSystemLabel;
   final ValueChanged<ThemeMode> onChanged;
   final Widget Function(ThemeMode)? previewBuilder;
 
@@ -551,7 +793,7 @@ class ThemeModeSelector extends StatelessWidget {
     required this.isDark,
     required this.lightLabel,
     required this.darkLabel,
-    required this.followSystemLabel,
+    this.followSystemLabel,
     required this.onChanged,
     this.previewBuilder,
   });
@@ -559,18 +801,24 @@ class ThemeModeSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final followsSystem = mode == ThemeMode.system;
+    final systemLabel = followSystemLabel;
+    final disableManualChoices =
+        followsSystem && systemLabel != null && previewBuilder == null;
+    final visualMode = followsSystem && systemLabel == null
+        ? (isDark ? ThemeMode.dark : ThemeMode.light)
+        : mode;
     final textColor = AppPalette.of(context).textPrimary;
     final buildPreview = previewBuilder;
 
     Widget option(ThemeMode value, String label, IconData icon, String key) {
-      final selected = mode == value;
+      final selected = visualMode == value;
       void select() => onChanged(value);
       if (buildPreview != null) {
         return _ThemePreviewButton(
           key: ValueKey(key),
           label: label,
           selected: selected,
-          onTap: followsSystem ? null : select,
+          onTap: select,
           preview: buildPreview(value),
         );
       }
@@ -579,7 +827,7 @@ class ThemeModeSelector extends StatelessWidget {
         label: label,
         icon: icon,
         selected: selected,
-        enabled: !followsSystem,
+        enabled: !disableManualChoices,
         onTap: select,
       );
     }
@@ -605,24 +853,26 @@ class ThemeModeSelector extends StatelessWidget {
               Expanded(child: dark),
             ],
           ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                followSystemLabel,
-                style: TextStyle(fontSize: 13, color: textColor),
+        if (systemLabel != null) ...[
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  systemLabel,
+                  style: TextStyle(fontSize: 13, color: textColor),
+                ),
               ),
-            ),
-            Switch(
-              key: const ValueKey('theme_mode_system_switch'),
-              value: followsSystem,
-              onChanged: (value) =>
-                  onChanged(value ? ThemeMode.system : ThemeMode.light),
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-          ],
-        ),
+              Switch(
+                key: const ValueKey('theme_mode_system_switch'),
+                value: followsSystem,
+                onChanged: (value) =>
+                    onChanged(value ? ThemeMode.system : ThemeMode.light),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -687,7 +937,7 @@ class _ThemePreviewButton extends StatelessWidget {
                           child: CircleAvatar(
                             radius: 8,
                             backgroundColor: scheme.primary,
-                            foregroundColor: scheme.onPrimary,
+                            foregroundColor: scheme.controlInk,
                             child: const Icon(Icons.check_rounded, size: 12),
                           ),
                         ),

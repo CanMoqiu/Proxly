@@ -16,7 +16,7 @@ Proxly connects to your own OpenClash, Nikki, sing-box, PassWall, or compatible 
 ## Getting started
 
 1. Choose a stable release or a release with **测试版** (test version) in its title. For iPhone and iPad, follow the [iOS installation guide](docs/ios-selfsign.en.md). [Releases](https://github.com/CanMoqiu/proxly/releases)
-2. Review and accept the legal documents on first launch. In **Preferences**, choose an appearance or import an existing Proxly configuration backup.
+2. Review and accept the legal documents on first launch. In **Preferences**, choose an appearance and the Proxies and Connections panel. You can also import an existing Proxly configuration backup.
 3. In **Connection settings**, select [Demo](docs/dashboard.en.md#try-the-demo) to download an offline preview without a router. To connect a real device, enter its details. You can select **Test connection** before selecting **Finish setup** to save and open Home.
 
 Go to **Settings → Controller settings** to add or switch devices, or edit the active device’s connection and proxy backend. See the [user guide](docs/dashboard.en.md).
@@ -26,15 +26,16 @@ Go to **Settings → Controller settings** to add or switch devices, or edit the
 | Feature | Description |
 | --- | --- |
 | Home | Active device, runtime status, software and core versions, traffic, connection overview, and subscription usage. Reorder, hide, or restore cards |
-| Proxies and rules | Bundled Zashboard for proxy and group selection, rule inspection, and a standalone console |
-| Connections | Bundled Zashboard displays cards on phones and tablets and saves content customization automatically |
+| Proxies | Native node groups and subscriptions with node selection, latency tests, and subscription refresh |
+| Rules and logs | View controller rules, rule providers, and live logs from Settings |
+| Connections | Native cards with live rates, search, filtering, sorting and disconnect actions |
 | Quick settings | Adjust proxy mode, DNS, traffic handling, bypass, and other supported settings |
 | Configuration | Switch, edit, upload, rename, export, and delete supported YAML files |
 | App configuration backup | Import or export app preferences, the Home layout, and device profiles as JSON. Credentials stay on the device |
 | Maintenance and updates | Restart proxy services, close connections, clear app and DNS caches, and choose stable or test updates. iOS can download update IPAs to Files |
-| Interface | Simplified Chinese and English; system, light, and dark themes; portrait and landscape on tablets |
+| Interface | Simplified Chinese and English, system/light/dark themes, docked or floating navigation, and optional transitions. Supports portrait and landscape on tablets |
 
-OpenClash, Nikki, and generic Mihomo configurations use Zashboard. Generic Mihomo provides controller API features without SSH configuration management or service restart. You can select sing-box or PassWall manually. Both backends show only Home and Settings. See [adapter support](docs/dashboard.en.md#adapter-support).
+OpenClash, Nikki, and generic Mihomo configurations support a choice of Native or Zashboard for both Proxies and Connections during setup or under **Settings → Advanced options**. The Home console still opens Zashboard. Generic Mihomo provides controller API features without SSH configuration management or service restart. You can select sing-box or PassWall manually. Both backends show only Home and Settings. See [adapter support](docs/dashboard.en.md#adapter-support).
 
 ## Requirements
 

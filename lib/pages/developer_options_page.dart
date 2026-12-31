@@ -1,3 +1,5 @@
+import '../services/connection_panel_preferences.dart';
+import '../features/panels/panel_selector.dart';
 import '../widgets/app_buttons.dart';
 import '../widgets/app_popup.dart';
 import '../l10n/app_locale.dart';
@@ -25,13 +27,15 @@ class DeveloperOptionsPage extends StatefulWidget {
 }
 
 class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
+  final _pending = <String>{};
+  bool _web = false;
   bool _showBall = false;
   bool _showConsoleButton = false;
   bool _clearLogOnRestart = false;
   bool _savingClearLog = false;
   int _trustedSshHosts = 0;
   bool _clearingSshTrust = false;
-  String _webPanelVersion = WebPanelService.builtinVersion;
+  String _webPanelVersion = '—';
   final _panelUpdate = WebPanelUpdateSession.instance;
   bool _loaded = false;
 
@@ -60,18 +64,35 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
 
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
-    final webPanelVersion = await WebPanelService.getActiveVersion();
-    if (mounted) {
-      setState(() {
-        _showBall = prefs.getBool('show_floating_ball') ?? false;
-        _showConsoleButton = prefs.getBool('show_console_button') ?? false;
-        _clearLogOnRestart =
-            OpenClashRestartCoordinator.readManualLogCleanup(prefs);
-        _webPanelVersion = webPanelVersion;
-        _loaded = true;
-      });
-    }
+    if (!mounted) return;
+    setState(() {
+      _web = prefs.getBool(ConnectionPanelPreferences.useZashboardTabsKey) ??
+          false;
+      _showBall = prefs.getBool('show_floating_ball') ?? false;
+      _showConsoleButton = prefs.getBool('show_console_button') ?? false;
+      _clearLogOnRestart =
+          OpenClashRestartCoordinator.readManualLogCleanup(prefs);
+      _loaded = true;
+    });
     _loadTrustedSshHosts();
+    try {
+      final version = await WebPanelService.getActiveVersion();
+      if (mounted) {
+        setState(
+            () => _webPanelVersion = _panelUpdate.installedVersion ?? version);
+      }
+    } catch (_) {
+      // A missing version must not prevent access to other preferences.
+      if (mounted) {
+        setState(() => _webPanelVersion = _panelUpdate.installedVersion ?? '—');
+      }
+    }
+  }
+
+  Future<void> _choosePanel(bool choice) async {
+    if (choice == _web) return;
+    await _savePreference(ConnectionPanelPreferences.useZashboardTabsKey,
+        choice, () => _web = choice);
   }
 
   Future<void> _loadTrustedSshHosts() async {
@@ -83,15 +104,37 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
     }
   }
 
-  Future<void> _toggleShowBall(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('show_floating_ball', value);
-    setState(() => _showBall = value);
-    if (mounted) ProxlyApp.setBallVisibilityOf(context, value);
+  Future<void> _savePreference(
+      String key, bool value, VoidCallback apply) async {
+    if (_pending.contains(key)) return;
+    setState(() => _pending.add(key));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!await prefs.setBool(key, value)) {
+        throw StateError('Preference write failed');
+      }
+      if (mounted) apply();
+    } catch (_) {
+      if (mounted) {
+        AppFeedback.showSnackBar(context, tr('保存设置失败，请重试'),
+            tone: AppFeedbackTone.error);
+      }
+    } finally {
+      if (mounted) setState(() => _pending.remove(key));
+    }
   }
 
   Future<void> _importConfiguration(AppConfiguration configuration) async {
     await configuration.apply();
+    if (configuration.hasPanelSettings) {
+      await WebPanelSync.instance
+          .reloadAllWebViews()
+          .then<void>((_) {})
+          .timeout(
+            const Duration(seconds: 5),
+            onTimeout: () {},
+          );
+    }
     final prefs = await SharedPreferences.getInstance();
     await AppLocaleController.instance.load();
     if (!mounted) return;
@@ -100,17 +143,13 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
         context, AppTheme.modeFromPreference(prefs.get('theme_mode')));
     ProxlyApp.setBallVisibilityOf(context, showBall);
     setState(() {
+      _web = prefs.getBool(ConnectionPanelPreferences.useZashboardTabsKey) ??
+          false;
       _showBall = showBall;
       _showConsoleButton = prefs.getBool('show_console_button') ?? false;
       _clearLogOnRestart =
           OpenClashRestartCoordinator.readManualLogCleanup(prefs);
     });
-  }
-
-  Future<void> _toggleShowConsoleButton(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('show_console_button', value);
-    if (mounted) setState(() => _showConsoleButton = value);
   }
 
   Future<void> _toggleClearLogOnRestart(bool value) async {
@@ -180,7 +219,7 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
           tr(
             AppPlatform.isIOS
                 ? 'Zashboard 是内置 Web 控制面板。新版可能影响页面适配，更新后将重新加载面板。'
-                : 'Zashboard 是内置 Web 控制面板。新版可能调整页面结构，影响代理页和连接页的适配效果。更新完成后 Proxly 会自动重启以加载新面板。',
+                : '更新会替换控制台及 Zashboard 模式下的代理和连接界面。更新完成后，Proxly 会自动重启。',
           ),
         ),
         actions: [
@@ -215,21 +254,99 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
     } catch (_) {}
   }
 
+  Widget _panelUpdateControls(AppPalette palette) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final textColor = palette.textPrimary;
+    final hintColor = palette.textSecondary;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr('Zashboard 面板更新'),
+                  style: TextStyle(
+                    fontSize: 15,
+                    color: textColor,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                _webPanelVersion,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: hintColor,
+                ),
+              ),
+            ],
+          ),
+          if (_panelUpdate.phase == WebPanelUpdatePhase.downloading ||
+              _panelUpdate.phase == WebPanelUpdatePhase.installing) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: _panelUpdate.progress,
+                backgroundColor: palette.inputBackground,
+                valueColor: AlwaysStoppedAnimation(primary),
+                minHeight: 6,
+              ),
+            ),
+          ],
+          if (_panelUpdate.message != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              tr(_panelUpdate.message!),
+              style: TextStyle(
+                fontSize: 12,
+                color: _panelUpdate.phase == WebPanelUpdatePhase.failed
+                    ? palette.error
+                    : palette.success,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: AppActionButton(
+              onPressed: _updateWebPanel,
+              loading: _panelUpdate.busy,
+              icon: Builder(
+                  builder: (context) => SvgPicture.asset(
+                        'assets/icons/panel-update.svg',
+                        width: AppControlLayout.compactIcon,
+                        height: AppControlLayout.compactIcon,
+                        colorFilter: ColorFilter.mode(
+                          IconTheme.of(context).color ??
+                              Theme.of(context).colorScheme.normalAction.onFill,
+                          BlendMode.srcIn,
+                        ),
+                        excludeFromSemantics: true,
+                      )),
+              child: Text(tr(_panelUpdate.busy
+                  ? (_panelUpdate.phase == WebPanelUpdatePhase.checking
+                      ? '检测中…'
+                      : '更新中')
+                  : (_panelUpdate.hasUpdate ? '更新' : '检测版本'))),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     AppLocaleScope.watch(context);
     final palette = AppPalette.of(context);
     final bgColor = palette.pageBackground;
-    final cardBg = palette.surface;
-    final cardBorder = palette.border;
     final dividerColor = palette.border;
     final textColor = palette.textPrimary;
     final hintColor = palette.textSecondary;
-    final primary = Theme.of(context).colorScheme.primary;
-    final cardShape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(18),
-      side: BorderSide(color: cardBorder, width: 0.5),
-    );
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -244,11 +361,7 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
         ),
         title: Text(
           tr('高级选项'),
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: textColor,
-          ),
+          style: AppControlLayout.pageTitle,
         ),
         centerTitle: true,
         bottom: PreferredSize(
@@ -258,176 +371,105 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
       ),
       body: !_loaded
           ? const SizedBox.shrink()
-          : AdaptiveContent(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 24, 16, 40),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Material(
-                      color: cardBg,
-                      clipBehavior: Clip.antiAlias,
-                      shape: cardShape,
-                      child: Column(
-                        children: [
-                          _PreferenceSwitch(
-                            title: tr('显示主题悬浮球'),
-                            subtitle: tr('点按切换主题，长按拖动'),
-                            value: _showBall,
-                            onChanged: _toggleShowBall,
+          : SafeArea(
+              bottom: false,
+              child: AdaptiveContent(
+                child: SingleChildScrollView(
+                  padding:
+                      AdaptiveScrollPadding.page(context, top: 0, bottom: 40),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SettingsSection(title: tr('通用设置'), children: [
+                        _PreferenceSwitch(
+                          title: tr('显示主题悬浮球'),
+                          subtitle: tr('点按切换主题，长按拖动'),
+                          value: _showBall,
+                          onChanged: _pending.contains('show_floating_ball')
+                              ? null
+                              : (value) => _savePreference(
+                                      'show_floating_ball', value, () {
+                                    _showBall = value;
+                                    ProxlyApp.setBallVisibilityOf(
+                                        context, value);
+                                  }),
+                        ),
+                        _PreferenceSwitch(
+                          title: tr('显示控制台按钮'),
+                          value: _showConsoleButton,
+                          onChanged: _pending.contains('show_console_button')
+                              ? null
+                              : (value) => _savePreference(
+                                  'show_console_button',
+                                  value,
+                                  () => _showConsoleButton = value),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                          child: AppSettingPickerRow(
+                            title: tr('应用语言'),
+                            picker: const AppLanguagePicker(compact: true),
                           ),
-                          Divider(height: 0, color: cardBorder),
-                          _PreferenceSwitch(
-                            title: tr('显示控制台按钮'),
-                            value: _showConsoleButton,
-                            onChanged: _toggleShowConsoleButton,
-                          ),
-                          Divider(height: 0, color: cardBorder),
-                          _PreferenceSwitch(
-                            title: tr('重启前清空代理日志'),
-                            value: _clearLogOnRestart,
-                            onChanged: _savingClearLog
+                        ),
+                      ]),
+                      SettingsSection(title: tr('面板设置'), children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                          child: ProxyPanelSelect(
+                            useZashboard: _web,
+                            onChanged: _pending.contains(
+                                    ConnectionPanelPreferences
+                                        .useZashboardTabsKey)
                                 ? null
-                                : _toggleClearLogOnRestart,
+                                : _choosePanel,
                           ),
-                          Divider(height: 0, color: cardBorder),
-                          ListTile(
-                            title: Text(
-                              tr('SSH 设备信任'),
-                              style: TextStyle(fontSize: 13, color: textColor),
-                            ),
-                            subtitle: Text(
-                              tr(_trustedSshHosts == 0
-                                  ? '尚未信任 SSH 设备'
-                                  : '已信任 $_trustedSshHosts 台 SSH 设备'),
-                              style: TextStyle(fontSize: 11, color: hintColor),
-                            ),
-                            trailing: AppActionButton(
-                              variant: AppButtonVariant.text,
-                              onPressed:
-                                  _trustedSshHosts == 0 || _clearingSshTrust
-                                      ? null
-                                      : _clearSshTrust,
-                              child: AdaptiveSingleLineText(tr('清除信任')),
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 2,
-                            ),
+                        ),
+                        _panelUpdateControls(palette),
+                      ]),
+                      SettingsSection(title: tr('运行设置'), children: [
+                        _PreferenceSwitch(
+                          title: tr('重启前清空代理日志'),
+                          value: _clearLogOnRestart,
+                          onChanged:
+                              _savingClearLog ? null : _toggleClearLogOnRestart,
+                        ),
+                        ListTile(
+                          title: Text(
+                            tr('SSH 设备信任'),
+                            style: TextStyle(fontSize: 15, color: textColor),
                           ),
-                          Divider(height: 0, color: cardBorder),
-                          if (AppPlatform.isMobile) ...[
-                            const CacheCleanupRow(),
-                            Divider(height: 0, color: cardBorder),
-                          ],
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                            child: AppSettingPickerRow(
-                              title: tr('应用语言'),
-                              picker: const AppLanguagePicker(compact: true),
-                            ),
+                          subtitle: Text(
+                            tr(_trustedSshHosts == 0
+                                ? '尚未信任 SSH 设备'
+                                : '已信任 $_trustedSshHosts 台 SSH 设备'),
+                            style: TextStyle(fontSize: 11, color: hintColor),
                           ),
-                          Divider(height: 0, color: cardBorder),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        tr('Zashboard 面板更新'),
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: textColor,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      _webPanelVersion,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: hintColor,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                if (_panelUpdate.phase ==
-                                        WebPanelUpdatePhase.downloading ||
-                                    _panelUpdate.phase ==
-                                        WebPanelUpdatePhase.installing) ...[
-                                  const SizedBox(height: 12),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(4),
-                                    child: LinearProgressIndicator(
-                                      value: _panelUpdate.progress,
-                                      backgroundColor: palette.inputBackground,
-                                      valueColor:
-                                          AlwaysStoppedAnimation(primary),
-                                      minHeight: 6,
-                                    ),
-                                  ),
-                                ],
-                                if (_panelUpdate.message != null) ...[
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    tr(_panelUpdate.message!),
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: _panelUpdate.phase ==
-                                              WebPanelUpdatePhase.failed
-                                          ? palette.error
-                                          : palette.success,
-                                    ),
-                                  ),
-                                ],
-                                const SizedBox(height: 12),
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: AppActionButton(
-                                    onPressed: _updateWebPanel,
-                                    loading: _panelUpdate.busy,
-                                    icon: SvgPicture.asset(
-                                      'assets/icons/panel-update.svg',
-                                      width: AppControlLayout.compactIcon,
-                                      height: AppControlLayout.compactIcon,
-                                      colorFilter: ColorFilter.mode(
-                                        Theme.of(context).colorScheme.onPrimary,
-                                        BlendMode.srcIn,
-                                      ),
-                                      excludeFromSemantics: true,
-                                    ),
-                                    child: Text(tr(_panelUpdate.busy
-                                        ? (_panelUpdate.phase ==
-                                                WebPanelUpdatePhase.checking
-                                            ? '检测中…'
-                                            : '更新中')
-                                        : (_panelUpdate.hasUpdate
-                                            ? '更新'
-                                            : '检测版本'))),
-                                  ),
-                                ),
-                              ],
-                            ),
+                          trailing: AppActionButton(
+                            variant: AppButtonVariant.text,
+                            onPressed:
+                                _trustedSshHosts == 0 || _clearingSshTrust
+                                    ? null
+                                    : _clearSshTrust,
+                            child: AdaptiveSingleLineText(tr('清除信任')),
                           ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Material(
-                      color: cardBg,
-                      clipBehavior: Clip.antiAlias,
-                      shape: cardShape,
-                      child: AppConfigurationActions(
-                        onImport: _importConfiguration,
-                      ),
-                    ),
-                  ],
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 2,
+                          ),
+                        ),
+                      ]),
+                      SettingsSection(title: tr('配置管理'), children: [
+                        AppConfigurationActions(onImport: _importConfiguration),
+                      ]),
+                      if (AppPlatform.isMobile)
+                        SettingsSection(
+                            title: tr('缓存管理'),
+                            children: const [CacheCleanupRow()]),
+                    ],
+                  ),
                 ),
-              ),
-            ),
+              )),
     );
   }
 }
@@ -453,7 +495,7 @@ class _PreferenceSwitch extends StatelessWidget {
       child: ListTile(
         title: Text(
           title,
-          style: TextStyle(fontSize: 13, color: palette.textPrimary),
+          style: TextStyle(fontSize: 15, color: palette.textPrimary),
         ),
         subtitle: details == null
             ? null

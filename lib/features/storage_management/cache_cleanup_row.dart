@@ -1,3 +1,4 @@
+import '../../core/files/cache_guard.dart';
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_locale.dart';
@@ -25,16 +26,51 @@ class CacheCleanupRow extends StatefulWidget {
 class _CacheCleanupRowState extends State<CacheCleanupRow> {
   late Future<int?> _usage = widget.readUsage();
   bool _clearing = false;
+  StartupCacheMaintenance get _maintenance =>
+      widget.maintenance ?? StartupCacheMaintenance.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _maintenance.revision.addListener(_refresh);
+  }
+
+  @override
+  void didUpdateWidget(CacheCleanupRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.maintenance != widget.maintenance) {
+      (oldWidget.maintenance ?? StartupCacheMaintenance.instance)
+          .revision
+          .removeListener(_refresh);
+      _maintenance.revision.addListener(_refresh);
+      _usage = widget.readUsage();
+    }
+  }
+
+  void _refresh() {
+    if (_clearing) return;
+    final next = widget.readUsage();
+    setState(() {
+      _usage = next;
+    });
+  }
+
+  @override
+  void dispose() {
+    _maintenance.revision.removeListener(_refresh);
+    super.dispose();
+  }
 
   Future<void> _clear() async {
     if (_clearing) return;
     setState(() => _clearing = true);
     var success = false;
+    var partial = false;
     try {
-      final maintenance =
-          widget.maintenance ?? StartupCacheMaintenance.instance;
-      await maintenance.clearManualCache();
+      await _maintenance.clearManualCache();
       success = true;
+    } on PartialCleanup {
+      partial = true;
     } catch (_) {
       // Refresh the estimate even when only some cleanup operations succeed.
     }
@@ -46,8 +82,16 @@ class _CacheCleanupRowState extends State<CacheCleanupRow> {
     });
     AppFeedback.showSnackBar(
       context,
-      tr(success ? '缓存清理完成' : '无法清理缓存，请重试'),
-      tone: success ? AppFeedbackTone.success : AppFeedbackTone.error,
+      tr(partial
+          ? '部分缓存未清理，请稍后重试'
+          : success
+              ? '缓存清理完成'
+              : '无法清理缓存，请重试'),
+      tone: partial
+          ? AppFeedbackTone.info
+          : success
+              ? AppFeedbackTone.success
+              : AppFeedbackTone.error,
     );
   }
 

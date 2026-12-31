@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:proxly/theme/appearance.dart';
 import 'package:proxly/widgets/adaptive_ui.dart';
+import 'package:proxly/widgets/navigation_glass.dart';
+import 'package:proxly/widgets/sliding_selector.dart';
 
 Widget _option(Key key, String label) {
   return Container(
@@ -20,6 +23,111 @@ Widget _testApp(Widget child) {
 }
 
 void main() {
+  testWidgets('select aligns with the near edge and keeps the longest width',
+      (tester) async {
+    final original = Appearance.current.value;
+    addTearDown(() => Appearance.current.value = original);
+    Appearance.current.value =
+        const Appearance(floating: true, glass: GlassLevel.strong);
+    var outsideTaps = 0;
+    var selected = 'a';
+    await tester
+        .pumpWidget(_testApp(StatefulBuilder(builder: (context, update) {
+      AppSelect<String> select(String tooltip) => AppSelect<String>(
+            value: selected,
+            tooltip: tooltip,
+            options: const {'a': 'A', 'b': 'Longest choice'},
+            fitLongestOption: true,
+            onChanged: (value) => update(() => selected = value),
+          );
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        TextButton(
+            onPressed: () => outsideTaps++, child: const Text('Outside')),
+        SizedBox(
+            width: 550,
+            child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  select('Choose left'),
+                  select('Choose right'),
+                ])),
+      ]);
+    })));
+
+    final left = find.byTooltip('Choose left');
+    final right = find.byTooltip('Choose right');
+    final menuItem = find.byType(MenuItemButton).first;
+    final originalRight = tester.getRect(right);
+    await tester.tap(left);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(menuItem).left,
+        closeTo(tester.getRect(left).left + 4, 1));
+    final check = find.byIcon(Icons.check_rounded);
+    expect(tester.widget<Icon>(check).color,
+        Theme.of(tester.element(menuItem)).colorScheme.primary);
+    expect(find.byType(NavigationGlass), findsNothing);
+    await tester.tap(find.text('Outside'));
+    await tester.pumpAndSettle();
+    expect(outsideTaps, 0);
+    expect(find.byType(MenuItemButton), findsNothing);
+
+    await tester.tap(right);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(menuItem).right, closeTo(originalRight.right - 4, 1));
+    await tester.tap(find.text('Longest choice').last);
+    await tester.pumpAndSettle();
+    expect(selected, 'b');
+    expect(tester.getRect(right), originalRight);
+  });
+
+  testWidgets('sliding selector only drags from its selected segment',
+      (tester) async {
+    var selected = 0;
+    const marker = Key('selected-slider');
+    await tester
+        .pumpWidget(_testApp(StatefulBuilder(builder: (context, update) {
+      return SizedBox(
+          width: 270,
+          height: 48,
+          child: SlidingSelector(
+            count: 3,
+            selected: selected,
+            onSelect: (index) => update(() => selected = index),
+            activeColor: Colors.white,
+            inactiveColor: Colors.black,
+            indicatorBuilder: (_) =>
+                const ColoredBox(key: marker, color: Colors.blue),
+            itemBuilder: (index, color, _) =>
+                Center(child: Text('Option $index')),
+          ));
+    })));
+    final bounds = tester.getRect(find.byType(SlidingSelector));
+    final first = Offset(bounds.left + 45, bounds.center.dy);
+    final second = first + const Offset(90, 0);
+    final third = second + const Offset(90, 0);
+    final inactive = await tester.startGesture(second);
+    await tester.pump(const Duration(milliseconds: 200));
+    await inactive.moveTo(third);
+    await tester.pump();
+    expect(tester.getCenter(find.byKey(marker)), first);
+    await inactive.up();
+    await tester.pumpAndSettle();
+    expect(selected, 0);
+
+    final active = await tester.startGesture(first);
+    await active.moveBy(const Offset(24, 0));
+    await active.moveTo(second);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.getCenter(find.byKey(marker)).dx, greaterThan(first.dx));
+    expect(selected, 0);
+    await active.up();
+    await tester.pumpAndSettle();
+    expect(selected, 1);
+    await tester.tapAt(third);
+    await tester.pumpAndSettle();
+    expect(selected, 2);
+  });
+
   testWidgets('adaptive content stretches only on wide landscape tablets',
       (tester) async {
     tester.view.devicePixelRatio = 1;

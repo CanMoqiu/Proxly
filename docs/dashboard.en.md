@@ -5,10 +5,10 @@
 ## Connection setup
 
 1. On the welcome page, review and accept the Terms of Use, Disclaimer, and Privacy Policy, then select **Get started**. After setup, you can revisit them under **Settings → About Proxly → Legal documents**.
-2. In **Preferences**, choose an appearance. If you have a Proxly JSON backup, select **Import app configuration**. [See backup and restore](#backup-and-restore)
+2. In **Preferences**, choose a theme, navigation style, transition animation, and the Proxies and Connections panel. Native is the default. If you have a Proxly JSON backup, select **Import app configuration** first. [See backup and restore](#backup-and-restore)
 3. In **Connection settings**, enter the device details required by the selected backend. You can select **Test connection** before selecting **Finish setup** to save.
 
-Use a LAN IP, `.local` or `.lan` domain, or LAN hostname. The default controller port is `9090`. A blank device name uses the controller address and port. Enter the same `secret` as on the controller. Select **Test connection** to check API access.
+Use a LAN IP, `.local` or `.lan` domain, or LAN hostname. The default controller port is `9090`. A blank device name uses the controller address and port. Enter the same `secret` as on the controller. Select **Test connection** to check API access. The controller uses HTTP on your LAN. Use a trusted network. HTTPS addresses are rejected.
 
 For OpenClash or Nikki configuration management, quick settings, and restart, also enter the SSH password. The account is `root`; the default port is `22` and can be changed. Verify the host fingerprint shown on the first SSH connection before accepting it.
 
@@ -36,21 +36,29 @@ Devices and proxy backends share the Home layout. Unsupported cards and options 
 
 Use **Clear Fake IP cache** under **Runtime actions** if stale mappings affect domain access after a DNS or Fake IP configuration change. The core rebuilds mappings as new DNS queries arrive.
 
+## Appearance, rules, and logs
+
+- **Theme** offers system, light, and dark modes, including a true-black background in dark mode. Choose a docked or floating navigation bar and no transition, slide, or fade. Select **More** during setup or open **Settings → Theme** to access the complete theme page. The floating bar offers Standard and Enhanced effects.
+- **Rules** in Settings shows controller rules in their original order. Search by type, match content, or policy. All space-separated regular expression terms must match. You can view rule providers and hide the selected node or latency from the short proxy chain. The page is read-only, and group icons follow the active device.
+- **Controller logs** in Settings supports search and filters for debug, info, warning, and error. Pausing drops incoming records. Clearing removes only the records shown on the page.
+
 ## App updates
 
 - In **Settings → About Proxly → Update version**, choose Release (default) or Test build. Proxly remembers your selection and checks immediately. Release offers stable releases only. Test build also includes test releases. Switching never downgrades the app. Check intervals and skipped versions are tracked separately for each channel.
 - In **Settings → About Proxly**, check for updates or turn off automatic update checks. When enabled, checks run on cold launch and on return after at least five minutes in the background. A successful check suppresses automatic checks for 24 hours. A failed check can retry on the next trigger after five minutes. **Skip this version** stops automatic reminders for that version. You can still check manually and install it.
-- Android prefers the APK for the running architecture and falls back to the universal APK for the same version before opening the installer. For manual downloads, choose one APK. On iOS, the update dialog downloads the IPA to Files. For its location and installation steps, see the [iOS installation guide](ios-selfsign.en.md#updates-and-renewal).
+- Android prefers the APK for the running architecture and falls back to the same-version universal APK if the matching package is missing or lacks a valid digest. For manual downloads, choose one APK. On iOS, the update dialog downloads the IPA to Files. For its location and installation steps, see the [iOS installation guide](ios-selfsign.en.md#updates-and-renewal). In-app downloads require a valid SHA-256 digest from GitHub. iOS only accepts the IPA named for the release version.
 
 ## Backup and restore
 
 | Scenario | Where to go and what happens |
 | --- | --- |
-| Export a backup | Select **Export app configuration** under **Settings → Advanced options** to save app preferences, the Home layout, and device profiles as `Proxly-Configuration.json` |
-| Restore to an app already set up | Select **Import app configuration** on the same card. After confirmation, Proxly applies the saved preferences and adds missing devices while retaining existing device credentials |
-| Restore during first-time setup | Import under **Preferences**. Setup fills in the first device from the backup. Enter its credentials and select **Finish setup** to save |
+| Local backup | Under **Settings → Advanced options → Configuration**, select **Export app configuration** to save `Proxly-Configuration.json`. Select **Import app configuration** to open a local backup |
+| Router backup | Select a real device and enter its SSH password. Confirm **Upload to router** to replace the single backup at `/etc/proxly/configuration.json` on that router. Select **Import from router** to read and confirm restoration |
+| First-time setup | Import a local file under **Preferences** and enter credentials for the first device. If you skip local import, **Finish setup** checks for a backup using the supplied SSH credentials and asks before restoring |
 
-Backups exclude controller secrets, SSH passwords, and SSH trust records. After importing, enter the credentials and verify the host fingerprint as needed for each device. Manage panel preferences through [Zashboard's import controls](bundled-zashboard.en.md#importing-settings).
+Both destinations include appearance, language, Home layout, runtime preferences, update channel and skipped versions, panel choice, real device names, addresses, ports and backends, plus per-device phone and tablet connection layouts and selected Zashboard display settings. Import applies preferences and adds missing devices while preserving existing credentials. During setup, you can adjust imported appearance and panel choices before finishing. Only import trusted backups.
+
+Backups exclude controller secrets, SSH passwords, host trust records, demo packages, caches, browsing history and raw web storage. Enter credentials and verify fingerprints for new devices. Use [Zashboard’s import controls](bundled-zashboard.en.md#importing-settings) for other panel settings.
 
 ## Advanced options
 
@@ -60,14 +68,22 @@ With **Clear proxy logs before restart** enabled, a manual restart from **Runtim
 
 ## Clear cache
 
-The **Clear cache** row under **Settings → Advanced options** counts abandoned dashboard updates and iOS download staging files. The estimate excludes WebView cache sizes. Tap **Clear** to remove dashboard web cache and abandoned update files. The estimate refreshes after cleanup. Device settings, dashboard preferences, and complete installers are kept.
+The **Clear cache** row under **Settings → Advanced options** estimates the size of identifiable files. Only recognizable HTTP disk cache directories count toward the web estimate. Actual space reclaimed may differ.
+
+Proxly clears temporary import and export copies on startup and after at least five minutes in the background. HTTP cache cleanup runs automatically only when the app or panel version changes. **Clear** also removes idle Android updates (including installable APKs), incomplete iOS downloads, obsolete dashboard versions and staging files, and partial demo downloads. Cleared APKs must be downloaded again before installation.
+
+Manual cleanup also removes idle shared GeoIP databases, verified former panel caches, and leftover panel settings for deleted devices. Only the shared database files among these contribute to the estimate. Deleting a device removes its panel snapshot and both phone and tablet connection layouts. If caches are busy or a previous port cannot be verified, Proxly skips those items and reports a partial cleanup.
+
+Active files, saved IPAs, user exports, installed demo data, the current dashboard, site preferences, and device settings are preserved.
 
 ## Adapter support
 
 | Feature | OpenClash | Nikki | Mihomo generic configuration |
 | --- | --- | --- | --- |
 | Home status, traffic, and runtime overview | Supported | Supported | Subject to controller API support |
-| Proxies, rules, and connections | Zashboard | Zashboard | Zashboard |
+| Native Proxies and Connections | Supported | Supported | Supported |
+| Native rules and rule providers | Supported | Supported | Subject to controller API support |
+| Live controller logs | Supported | Supported | Subject to controller API support |
 | Proxy mode | Supported | Supported | Supported |
 | DNS mode, traffic handling, bypass, sniffing, DNS respect-rules | Supported | Supported with the limits below | No dedicated settings |
 | Streaming auto-selection | When supported by the device | Unsupported | Unsupported |
@@ -86,7 +102,7 @@ Select [PassWall](https://github.com/Openwrt-Passwall/openwrt-passwall) and conn
 ### Nikki
 
 - TCP/UDP handling uses combinations of Redirect, TPROXY, and TUN as presets.
-- The Proxy and Connections tabs use Zashboard. The Current configuration and Quick settings cards and the restart action on Home use Nikki's OpenWrt configuration and service.
+- The Current configuration and Quick settings cards and the restart action on Home use Nikki's OpenWrt configuration and service.
 - Mainland bypass enables mainland IPv4 and IPv6 bypass together; Off disables both. If their current values differ, either choice sets them to the same value.
 - Core-only mode hides quick settings. With mixin-file overrides, only area bypass remains available.
 - Local profiles use `/etc/nikki/profiles`. Subscription caches under `/etc/nikki/subscriptions` are read-only; upload and activate a local profile to modify the content. The generated `/etc/nikki/run/config.yaml` is not an editing target.
@@ -108,7 +124,7 @@ Edit configuration opens the editor. The filename at the top selects a document 
 | Delete | Requires confirmation; the active configuration cannot be deleted, and an unknown active state blocks deletion and renaming |
 | Switch editing file | Save, discard, or cancel when there are unsaved edits |
 
-Only `.yaml` / `.yml` files in supported directories are handled, up to `5 MiB` each. OpenClash supports `/etc/openclash/config`, `/openclash/config`, `/etc/clash/config`, and `/root/.config/clash/config`; uploads go to `/etc/openclash/config`. Files that failed to load cannot be saved.
+Imports and new names require `.yaml`. Existing `.yml` files remain readable. Files must be in a supported directory and can be up to `5 MiB` each. OpenClash supports `/etc/openclash/config`, `/openclash/config`, `/etc/clash/config`, and `/root/.config/clash/config`; uploads go to `/etc/openclash/config`. Files that failed to load cannot be saved.
 
 ### SFTP unavailable
 

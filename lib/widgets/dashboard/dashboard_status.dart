@@ -36,7 +36,7 @@ class _DashboardStatusState extends State<DashboardStatus>
     with WidgetsBindingObserver {
   final _statusCard = DashboardCardCache();
   final _trafficCard = DashboardCardCache();
-  final _overviewCard = DashboardCardCache();
+  final _overviewRevision = ValueNotifier<int>(0);
   bool _foreground = true;
   Timer? _timer;
   bool _loading = true;
@@ -120,6 +120,7 @@ class _DashboardStatusState extends State<DashboardStatus>
     _restartCoordinator.removeListener(_handleRestartStateChanged);
     _timer?.cancel();
     _versionLookup.reset();
+    _overviewRevision.dispose();
     super.dispose();
   }
 
@@ -258,6 +259,7 @@ class _DashboardStatusState extends State<DashboardStatus>
       }
       return;
     }
+    final generation = _connection.generation;
     try {
       if (!ClashService.instance.isConfigured) {
         if (mounted) {
@@ -271,16 +273,24 @@ class _DashboardStatusState extends State<DashboardStatus>
         return;
       }
 
-      final generation = _connection.generation;
       final snapshot = await _dataHub.refresh(
         force: force,
         includeConnections: false,
         includeProviders: widget.includeProviderTraffic,
       );
-      if (generation != _connection.generation || !_canApplySnapshot) return;
+      if (!mounted ||
+          !widget.active ||
+          !_foreground ||
+          generation != _connection.generation ||
+          !_canApplySnapshot) {
+        return;
+      }
       _applyRealtimeSnapshot(snapshot);
     } catch (e) {
-      if (mounted) {
+      if (mounted &&
+          widget.active &&
+          _foreground &&
+          generation == _connection.generation) {
         setState(() {
           _loading = false;
           if (!_restartCoordinator.isBusy) {
@@ -325,21 +335,29 @@ class _DashboardStatusState extends State<DashboardStatus>
     _uploadSpeeds.removeAt(0);
     _uploadSpeeds.add(snapshot.uploadSpeed);
 
-    setState(() {
-      if (_recoveryPending) {
-        _recoveryRevision++;
-        _recoveryPending = false;
-      }
-      _loading = false;
-      _error = null;
-      _clashOnline = true;
-      _activeConnections = snapshot.activeConnections;
-      _totalDownload = snapshot.downloadTotal;
-      _totalUpload = snapshot.uploadTotal;
-      _displayProviders = snapshot.providers;
-      _currentDownSpeed = snapshot.downloadSpeed;
-      _currentUpSpeed = snapshot.uploadSpeed;
-    });
+    final statusChanged = _recoveryPending ||
+        _loading ||
+        _error != null ||
+        reconnected ||
+        !identical(_displayProviders, snapshot.providers);
+    _activeConnections = snapshot.activeConnections;
+    _totalDownload = snapshot.downloadTotal;
+    _totalUpload = snapshot.uploadTotal;
+    _currentDownSpeed = snapshot.downloadSpeed;
+    _currentUpSpeed = snapshot.uploadSpeed;
+    if (statusChanged) {
+      setState(() {
+        if (_recoveryPending) {
+          _recoveryRevision++;
+          _recoveryPending = false;
+        }
+        _loading = false;
+        _error = null;
+        _clashOnline = true;
+        _displayProviders = snapshot.providers;
+      });
+    }
+    _overviewRevision.value++;
     unawaited(_loadVersionInfo(force: reconnected));
   }
 
@@ -374,16 +392,17 @@ class _DashboardStatusState extends State<DashboardStatus>
                   onRetry: () => _fetchData(force: true))),
           traffic: _trafficCard.resolve((language, _displayProviders),
               () => ClashTrafficCard(providers: _displayProviders)),
-          overview: _overviewCard.resolve(
-              (language, _lastSnapshotSequence),
-              () => ClashOverviewCard(
-                  activeConnections: _activeConnections,
-                  totalDownload: _totalDownload,
-                  totalUpload: _totalUpload,
-                  downloadSpeeds: List.of(_downloadSpeeds),
-                  uploadSpeeds: List.of(_uploadSpeeds),
-                  currentDownSpeed: _currentDownSpeed,
-                  currentUpSpeed: _currentUpSpeed)),
+          overview: RepaintBoundary(
+              child: ValueListenableBuilder<int>(
+                  valueListenable: _overviewRevision,
+                  builder: (_, __, ___) => ClashOverviewCard(
+                      activeConnections: _activeConnections,
+                      totalDownload: _totalDownload,
+                      totalUpload: _totalUpload,
+                      downloadSpeeds: List.of(_downloadSpeeds),
+                      uploadSpeeds: List.of(_uploadSpeeds),
+                      currentDownSpeed: _currentDownSpeed,
+                      currentUpSpeed: _currentUpSpeed))),
         ));
   }
 }

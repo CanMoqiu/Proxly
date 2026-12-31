@@ -2,19 +2,27 @@
 
 [简体中文](bundled-zashboard.md) · **English** · [Documentation](README.en.md)
 
-Proxly bundles Zashboard; no dashboard files need to be deployed on the router. Proxy, Rules, and web Connections use it, while the standalone console provides full web navigation. Theme, language, and controller connection follow app settings.
+Open the Zashboard console from Home. It follows the app theme, language, and active device. Settings also provides a separate native rules list and live controller logs.
 
-## Layout and connection cards
+## Native tabs
 
-Phones use the mobile layout; Android tablets and iPads use the desktop layout. Embedded tabs hide web navigation and the overview sidebar; the standalone console retains them. Connections use cards on phones and tablets, with the same customizable defaults.
+**Proxy and connection panels** in setup Preferences and Settings → Advanced options uses the same preference and defaults to Native. Selecting Zashboard switches both tabs to web views. Proxies warms up first, followed by Connections.
 
-Card fields, table columns, and chain display are saved per controller profile, with separate settings for phone and tablet layouts. The app manages display mode and sorting, and imports preserve connection content settings. The Proxy and Connections tabs use the bundled panel for OpenClash, Nikki, and generic Mihomo configurations.
+Tap or swipe across the Nodes and Subscriptions titles to switch tabs. A short underline marks the active tab. Search matches group names. Collapsed node groups show the current node’s latency beside the group mode. Expand to locate the selected node or test the group. Icons follow the active device’s Zashboard mappings.
 
-The iOS Proxy page supports native history-back gestures from Rules to Proxy. Horizontal page swipes inside the panel are disabled; use page buttons or app navigation.
+Open **Proxy group icons** to the right of search on the native Nodes tab. Choose a group and enter an HTTPS image URL or pick a PNG, JPEG, WebP, GIF, or SVG file. Saving or removing an icon changes the active device’s mapping. Native Proxies, Connections, Rules, and Zashboard share it. **Import Zashboard settings** in the sheet accepts exported `.json` and `.js` files. It merges group names and icons only. Confirm to replace icons with matching group names. Embedded SVG icons retain their vector data and are saved as image data URLs.
+
+Each subscription name is followed by its source and node availability. For example, `HTTP 22/34` means 22 of 34 nodes are available. Long names scroll. The card also shows the last update and reported usage. You can test the group or refresh an HTTP subscription without expanding its card. Like Zashboard, the source label uses the type reported by the core, such as HTTP, File, or Inline. When the active OpenClash or Nikki YAML is available over SSH, cards follow `proxy-providers` order. Otherwise, cards follow the controller response order.
+
+Readings below 400 ms are green, 400–799 ms are orange, and 800 ms or more are red. Nested groups show the latency of the selected outbound. Reject and block nodes are excluded.
+
+Subscriptions lists proxy-providers and excludes synthesized Compatible groups. The native view reads the latest health check from the core on entry and keeps readings in memory. Tap the lightning bolt or delay to test manually. Direct outbounds use Huawei’s HTTPS 204 endpoint in China. Other outbounds use Google’s HTTPS 204 endpoint. The app does not schedule probes.
+
+Connections shows the host, source, duration, proxy chain, live rates, matched rule, and totals by default. It reuses the device’s saved card fields and chain preferences. Switch between active, closed, and all connections, filter by source, search, sort, change chain length, or pause refresh. Tap a card for the summary and raw details. Close all includes active connections hidden by the filter.
 
 ## Importing settings
 
-Use the import control at the top right of Proxy to restore Zashboard panel preferences for the active controller. To back up app preferences, the Home layout, or device profiles, see [app configuration backup](dashboard.en.md#backup-and-restore).
+Use the import control at the top right of the console to restore Zashboard panel preferences for the active controller. To back up app preferences, the Home layout, or device profiles, see [app configuration backup](dashboard.en.md#backup-and-restore).
 
 The panel supports two import sources.
 
@@ -25,13 +33,17 @@ Files are limited to `5 MiB`, `2000` top-level keys, and `1 MiB` per serialized 
 
 ## Loading and recovery
 
-When the controller is online and Home or Proxy is in the foreground, the app prepares Proxy first and continues with web Connections. On Android and iOS, after five minutes or more in the background, panels are rebuilt when they next need to appear.
+Native tabs request data when opened. Connection polling pauses while the tab is hidden. Web views reuse the last available local port and issue fresh credentials for every session.
 
-The embedded panels share one HTTP cache check. During initial WebView preparation, the app attempts cleanup if the version or build number has changed or seven days have passed since the last successful cleanup. Credentials, panel preferences, and installed assets are retained.
+First use records the current versions. Cleanup runs when the app version, build number, or panel version changes. Site data that cannot be isolated by port is retained, along with cookies, panel preferences, and device credentials.
+
+Manual cleanup checks only recorded former ports that the app can bind exclusively. After verifying the local address and Proxly session marker, it removes dashboard cache entries, stale connection metadata and recognized GeoIP data for that origin. Active, busy and unverified origins are preserved.
+
+For connection lookups, the bundled panel shares the default country and ASN databases across pages on demand. Files are refreshed on next use after 30 days. A failed refresh can reuse a valid old copy. Custom sources and the globe view keep their upstream behavior.
 
 ## Updates and storage
 
-Check, download, and install panel updates in Advanced options. SHA-256 and ZIP structure are verified before installation; failures retain the current panel. If download succeeded but activation failed, updating again retries activation only. An app update that changes the bundled panel version clears the downloaded older panel and uses the new bundled version.
+Check, download, and install panel updates in Advanced options. SHA-256 and ZIP structure are verified before installation; failures retain the current panel. If download succeeded but activation failed, updating again retries activation only. An app update that changes the bundled panel version activates the new bundled version. Use Clear cache in Advanced options to remove inactive versions.
 
 ## Asset maintenance
 
@@ -43,6 +55,8 @@ Check, download, and install panel updates in Advanced options. SHA-256 and ZIP 
 | SHA-256 | `1f91c014e61e768240a86ad0a9bd565b247ec5a0e26b125fb5d19076682905b7` |
 
 Keep upstream distribution assets and the MIT license in `assets/web_panel/`. The local server answers the bundled panel's original Twemoji flag-font request with the identical `ProxlyFlags.woff2` file so the package carries a single copy. Adapt theme, authentication, navigation, fonts, and device layout through app-side scripts. See [bundled fonts](../assets/fonts/README.en.md) for flag-font provenance.
+
+The server adapts the connection lookup module only when its filename matches the module pattern and its SHA-256 matches a verified version, keeping upstream files intact. On upgrades, review the module interface and digest and run `test/features/web_panel/panel_cache_test.dart`. Unknown modules retain their upstream behavior.
 
 Preserve these constraints:
 

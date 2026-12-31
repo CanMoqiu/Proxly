@@ -1,10 +1,16 @@
+import 'package:proxly/features/app_configuration/router_backup.dart';
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:proxly/features/app_configuration/app_configuration_actions.dart';
+import 'package:proxly/l10n/app_locale.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxly/features/app_configuration/app_configuration.dart';
 import 'package:proxly/services/connection_settings_store.dart';
 import 'package:proxly/services/dashboard_layout_store.dart';
+import 'package:proxly/services/connection_panel_preferences.dart';
+import 'package:proxly/services/zashboard_settings_import_service.dart';
 import 'package:proxly/services/router_tool.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -43,10 +49,64 @@ void main() {
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
+  testWidgets(
+      'router actions show the target, respect cancellation and require credentials',
+      (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('app_language', 'zh_CN');
+    await AppLocaleController.instance.load();
+    await store.saveDevice(
+        name: 'Home',
+        host: 'router.local:9090',
+        token: '',
+        sshPassword: '',
+        sshPort: 22,
+        routerTool: RouterTool.openClash);
+    var imports = 0;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: AppConfigurationActions(onImport: (_) async {
+      imports++;
+    }))));
+    await tester.tap(find.text('上传到软路由'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(RouterBackup.path), findsOneWidget);
+    expect(find.textContaining('router.local'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(RouterBackup.path), findsNothing);
+    await tester.tap(find.text('从软路由导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('请先在控制器设置中填写 SSH 密码'), findsOneWidget);
+    expect(imports, 0);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
+  test(
+      'router backup limits the stream before decoding and skips missing credentials',
+      () async {
+    const device = ConnectionSettings(
+        host: 'router.local:9090', token: '', sshPassword: '');
+    expect(await RouterBackup.readDuringSetup(device), isNull);
+    expect(
+        await RouterBackup.readBounded(Stream.fromIterable([
+          [1, 2],
+          [3]
+        ])),
+        [1, 2, 3]);
+    await expectLater(
+        RouterBackup.readBounded(Stream.fromIterable([
+          Uint8List(AppConfiguration.maxBytes),
+          [1]
+        ])),
+        throwsFormatException);
+  });
+
   test('round trips application preferences and devices without credentials',
       () async {
     SharedPreferences.setMockInitialValues({
       'theme_mode': 'dark',
+      'appearance_v1': '00866B:1:1',
       'connections_tab_mode': 'native',
       'unrelated_value': 'private-cache',
     });
@@ -88,6 +148,7 @@ void main() {
     expect(settings.sshPassword, isEmpty);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('theme_mode'), 'dark');
+    expect(prefs.getString('appearance_v1'), '00866B:1:1');
     expect(prefs.getString('connections_tab_mode'), isNull);
     await layout.load();
     expect(layout.isVisible(DashboardCardId.traffic), isFalse);
@@ -97,6 +158,97 @@ void main() {
     })).apply();
     await layout.load();
     expect(layout.visible, DashboardCardId.values);
+  });
+
+  test(
+      'restores update selections and safe panel settings by device, without web data',
+      () async {
+    final device = await store.saveDevice(
+        name: 'Home',
+        host: 'router.local',
+        token: 'private',
+        sshPassword: '',
+        sshPort: 22,
+        routerTool: RouterTool.nikki);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('update_channel', 'beta');
+    await prefs.setString('skipped_update_version_beta', 'v26.14.1');
+    await prefs.setString('skipped_update_version_stable', 'v26.14.0');
+    await prefs.setBool('automatic_update_check_enabled', false);
+    await prefs.setString(
+        ZashboardSettingsImportService.storageKeyFor(device.id),
+        jsonEncode({
+          'config/proxy-sort-type': 'latencyasc',
+          'config/proxy-card-size': 'large',
+          'config/speedtest-url': 'https://example.org/private',
+          'setup/api-list': 'private',
+          'cache/log-search-history': 'private',
+          'config/custom-css': 'private',
+        }));
+    await ConnectionPanelPreferences.instance.save(
+        {'config/proxy-chain-direction': 'reverse'},
+        tablet: false, deviceId: device.id);
+    await ConnectionPanelPreferences.instance.save(
+        {'config/connection-table-size': 'small'},
+        tablet: true, deviceId: device.id);
+    final bytes = await AppConfiguration.export();
+    expect(utf8.decode(bytes), isNot(contains('private')));
+    SharedPreferences.setMockInitialValues({});
+    await AppConfiguration.decode(bytes).apply();
+    final restored = await SharedPreferences.getInstance();
+    expect(restored.getString('update_channel'), 'beta');
+    expect(restored.getString('skipped_update_version_beta'), 'v26.14.1');
+    expect(restored.getString('skipped_update_version_stable'), 'v26.14.0');
+    expect(restored.getBool('automatic_update_check_enabled'), isFalse);
+    final id = (await store.loadDevices()).single.id;
+    expect(id, isNot(device.id));
+    final display = ZashboardSettingsImportService.storageKeyFor(id);
+    expect(jsonDecode(restored.getString(display)!), {
+      'config/proxy-sort-type': 'latencyasc',
+      'config/proxy-card-size': 'large'
+    });
+    expect(
+        (await ConnectionPanelPreferences.instance
+            .load(tablet: false, deviceId: id))['config/proxy-chain-direction'],
+        'reverse');
+    expect(
+        (await ConnectionPanelPreferences.instance
+            .load(tablet: true, deviceId: id))['config/connection-table-size'],
+        'small');
+    await restored.setString(display, '{"config/custom-theme-name":"keep"}');
+    await AppConfiguration.decode(bytes).apply();
+    expect(jsonDecode(restored.getString(display)!)['config/custom-theme-name'],
+        'keep');
+    expect(jsonDecode(restored.getString(display)!)['config/proxy-sort-type'],
+        'latencyasc');
+    await expectLater(RouterBackup.download(store.deviceGeneration),
+        throwsA(isA<MissingRouterPassword>()));
+    await expectLater(
+        RouterBackup.download(store.deviceGeneration - 1), throwsStateError);
+  });
+
+  test('rejects malformed update preferences and drops untrusted panel values',
+      () async {
+    for (final item in [
+      {'update_channel': 'nightly'},
+      {'skipped_update_version_beta': 'secret'}
+    ]) {
+      expect(() => AppConfiguration.decode(_backup(preferences: item)),
+          throwsFormatException);
+    }
+    final device = _device('Router', 'router.local:9090');
+    device['panel'] = {
+      'phone': {'config/connection-card-lines': '[["secret"]]'},
+      'display': {'setup/api-list': 'private', 'config/log-level': 'secret'}
+    };
+    final imported = AppConfiguration.decode(_backup(devices: [device]));
+    expect(imported.hasPanelSettings, isFalse);
+    await imported.apply();
+    expect(
+        (await SharedPreferences.getInstance())
+            .getKeys()
+            .where((k) => k.startsWith('webpanel_')),
+        isEmpty);
   });
 
   test('merges devices without replacing the active profile or its secrets',

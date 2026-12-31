@@ -476,6 +476,12 @@ class ClashConfigFileService {
     return lower.endsWith('.yaml') || lower.endsWith('.yml');
   }
 
+  // Existing router files may use .yml. New names always use .yaml.
+  static bool isImportName(String name) {
+    final value = name.trim();
+    return value.length > 5 && value.toLowerCase().endsWith('.yaml');
+  }
+
   static String normalizeUploadFileName(String fileName) {
     final value = fileName.trim();
     if (value.isEmpty) throw ArgumentError('File name is empty');
@@ -487,10 +493,10 @@ class ClashConfigFileService {
         RegExp(r'[\x00-\x1F\x7F]').hasMatch(value)) {
       throw ArgumentError('File name contains an invalid character');
     }
-    if (!isYamlPath(value)) {
-      throw ArgumentError('File name must end with .yaml or .yml');
+    if (!isImportName(value)) {
+      throw ArgumentError('File name must end with .yaml');
     }
-    return value;
+    return '${value.substring(0, value.length - 5)}.yaml';
   }
 
   static String uploadPathForFileName(String fileName,

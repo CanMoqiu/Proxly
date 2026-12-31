@@ -838,6 +838,7 @@ class _DashboardControlsState extends State<DashboardControls>
         ClashDataHub.instance
             .refresh(
                 force: true,
+                includeConnections: false,
                 includeProviders: _routerTool.supportsProviderTraffic)
             .then<void>((_) {}, onError: (_) {}),
       );

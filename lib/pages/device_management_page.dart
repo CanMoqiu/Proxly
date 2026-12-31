@@ -299,20 +299,21 @@ class _DeviceRowState extends State<_DeviceRow> {
                 child: IgnorePointer(
                   ignoring: !revealed,
                   child: Material(
-                    color: theme.colorScheme.error,
+                    color: theme.colorScheme.deleteAction.fill,
                     child: AppInkWell(
+                      ripple: AppRipple.filled,
                       onTap: onDelete,
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(Icons.delete_outline_rounded,
-                              color: theme.colorScheme.onError),
+                              color: theme.colorScheme.deleteAction.onFill),
                           Text(
                             tr('删除'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: theme.colorScheme.onError,
+                              color: theme.colorScheme.deleteAction.onFill,
                               fontSize: 11,
                             ),
                           ),
@@ -347,8 +348,11 @@ class _DeviceRowState extends State<_DeviceRow> {
                       _finishDrag(width, details.primaryVelocity ?? 0),
                   onHorizontalDragCancel: () =>
                       setState(() => _dragOffset = null),
-                  child:
-                      Material(color: theme.colorScheme.surface, child: tile),
+                  child: Material(
+                      color: theme.bottomSheetTheme.modalBackgroundColor ??
+                          theme.bottomSheetTheme.backgroundColor ??
+                          theme.colorScheme.surface,
+                      child: tile),
                 ),
               ),
             ),
@@ -375,7 +379,8 @@ class DeviceEditorPage extends StatefulWidget {
   State<DeviceEditorPage> createState() => _DeviceEditorPageState();
 }
 
-class _DeviceEditorPageState extends State<DeviceEditorPage> {
+class _DeviceEditorPageState extends State<DeviceEditorPage>
+    with TransientFeedbackStateMixin<DeviceEditorPage> {
   late final _store = widget.store ?? ConnectionSettingsStore.instance;
   late final _name = TextEditingController(text: widget.device?.name);
   late final _initialEndpoint =
@@ -426,6 +431,7 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
 
   @override
   void dispose() {
+    disposeTransientFeedback();
     for (final controller in [
       _name,
       _host,
@@ -441,6 +447,7 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
 
   void _edited(String _) {
     _inputRevision++;
+    cancelFeedbackClear('connection_test');
     if (_result != null) setState(() => _result = null);
   }
 
@@ -458,9 +465,21 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
       _result = text;
       _success = success;
     });
+    scheduleFeedbackClear(
+      'connection_test',
+      isError: !success,
+      clear: () => setState(() => _result = null),
+    );
   }
 
   Future<void> _test() async {
+    if (!_ready || _testing) return;
+    cancelFeedbackClear('connection_test');
+    final port = ConnectionSettings.parseSshPort(_port.text);
+    if (port == null) {
+      _setResult('SSH 端口必须为 1–65535 之间的整数');
+      return;
+    }
     final host = _validatedHost();
     if (host == null) return;
     setState(() {
@@ -471,11 +490,6 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
     final passWall = _passWall;
     try {
       if (passWall) {
-        final port = ConnectionSettings.parseSshPort(_port.text);
-        if (port == null) {
-          _setResult(tr('SSH 端口必须为 1–65535 之间的整数'));
-          return;
-        }
         await const PassWallAdapter().inspect(ConnectionSettings(
           deviceId: widget.device?.id ?? _newDeviceId,
           host: host,
@@ -488,22 +502,18 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
           host: host,
           token: _token.text.trim(),
           sshPassword: '',
-          sshPort: 22,
+          sshPort: port,
         );
       }
       if (mounted && revision == _inputRevision) {
-        _setResult(tr('连接正常'), success: true);
+        _setResult('连接正常', success: true);
       }
     } catch (error) {
       if (mounted && revision == _inputRevision) {
         _setResult(
-          tr(passWall
+          passWall
               ? PassWallAdapter.failureMessage(error)
-              : switch (error) {
-                  StateError(message: 'unauthorized') => '请检查控制器密钥。',
-                  FormatException() => '控制器响应无效，请检查端口。',
-                  _ => ConnectionFeedback.unavailable,
-                }),
+              : ConnectionFeedback.testFailure(error),
         );
       }
     } finally {
@@ -520,7 +530,11 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
       _setResult(tr('SSH 端口必须为 1–65535 之间的整数'));
       return;
     }
-    setState(() => _saving = true);
+    cancelFeedbackClear('connection_test');
+    setState(() {
+      _saving = true;
+      _result = null;
+    });
     try {
       await _store.saveDevice(
         id: widget.device?.id,
@@ -554,7 +568,6 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
   @override
   Widget build(BuildContext context) {
     AppLocaleScope.watch(context);
-    final colors = Theme.of(context).colorScheme;
     final palette = AppPalette.of(context);
     return Scaffold(
       backgroundColor: palette.pageBackground,
@@ -622,29 +635,14 @@ class _DeviceEditorPageState extends State<DeviceEditorPage> {
                       fillSshPortDefaultOnBlur: widget.device == null,
                       onChanged: _edited,
                     ),
-                    const SizedBox(height: 12),
-                    AppActionButton(
-                      variant: AppButtonVariant.secondary,
-                      onPressed: _ready && !_testing ? _test : null,
-                      child: Text(tr(_testing ? '检查中…' : '测试连接')),
-                    ),
-                    if (_result case final text?)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            text,
-                            style: TextStyle(
-                              color: _success ? colors.primary : colors.error,
-                            ),
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 16),
-                    AppActionButton(
-                      onPressed: _ready && !_testing ? _save : null,
-                      child: Text(tr(_saving ? '正在保存设置...' : '保存')),
+                    ControllerFormActions(
+                      onTest: _ready ? _test : null,
+                      testing: _testing,
+                      result: _result,
+                      success: _success,
+                      onSave: _save,
+                      saving: _saving,
+                      saveEnabled: _ready,
                     ),
                   ],
                 ),

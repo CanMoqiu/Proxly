@@ -7,6 +7,7 @@ class ConnectionPanelPreferences {
   ConnectionPanelPreferences();
 
   static final instance = ConnectionPanelPreferences();
+  static const useZashboardTabsKey = 'use_zashboard_tabs';
   static const handlerName = 'saveConnectionPanelContent';
   static const phoneKey = 'webpanel_connection_content_phone_v1';
   static const tabletKey = 'webpanel_connection_content_tablet_v1';
@@ -87,9 +88,19 @@ class ConnectionPanelPreferences {
     return result;
   }
 
-  static String _storageKey(bool tablet, String? deviceId) {
+  static String storageKey(bool tablet, String? deviceId) {
     final key = tablet ? tabletKey : phoneKey;
     return deviceId == null || deviceId == 'legacy' ? key : '$key-$deviceId';
+  }
+
+  Future<void> discard(SharedPreferences prefs, String deviceId) async {
+    await _pending;
+    for (final tablet in [false, true]) {
+      final key = storageKey(tablet, deviceId);
+      if (prefs.containsKey(key) && !await prefs.remove(key)) {
+        throw StateError('Could not remove panel layout');
+      }
+    }
   }
 
   Future<Map<String, String>> load({
@@ -99,7 +110,7 @@ class ConnectionPanelPreferences {
     final pending = _pending;
     if (pending != null) await pending;
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_storageKey(tablet, deviceId));
+    final raw = prefs.getString(storageKey(tablet, deviceId));
     final result = defaults(tablet: tablet);
     if (raw != null) {
       try {
@@ -123,7 +134,7 @@ class ConnectionPanelPreferences {
     final next = (_pending ?? Future<void>.value()).then((_) async {
       final prefs = await SharedPreferences.getInstance();
       if (isCurrent?.call() == false) return;
-      final key = _storageKey(tablet, deviceId);
+      final key = storageKey(tablet, deviceId);
       final values = <String, String>{};
       try {
         final old = jsonDecode(prefs.getString(key) ?? '{}');

@@ -1,3 +1,4 @@
+import '../core/files/cache_guard.dart';
 import '../l10n/app_locale.dart';
 import 'dart:async';
 import 'dart:io';
@@ -14,9 +15,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'connection_settings_store.dart';
 import 'package:archive/archive.dart';
 
+import '../features/web_panel/geoip_cache.dart';
 import 'version_comparator.dart';
 import 'web_panel_flag_font.dart';
 import 'controller_connection_state.dart';
+
+part '../features/web_panel/controller_bridge.dart';
+part '../features/web_panel/panel_servers.dart';
+part '../features/web_panel/panel_scripts.dart';
 
 class WebPanelVersionInfo {
   final String tag;
@@ -238,7 +244,7 @@ class WebPanelService {
 
     final lastBuiltinVersion = prefs.getString(_prefLastBuiltinVersion);
     if (lastBuiltinVersion != builtinVersion) {
-      await _clearInstalledPanel(prefs, path);
+      await _clearInstalledPanel(prefs);
       await prefs.setString(_prefLastBuiltinVersion, builtinVersion);
       return null;
     }
@@ -246,23 +252,17 @@ class WebPanelService {
     if (path != null && Directory(path).existsSync()) {
       if (_compareVersionTags(version, builtinVersion) >= 0) return path;
 
-      await _clearInstalledPanel(prefs, path);
+      await _clearInstalledPanel(prefs);
     }
     return null;
   }
 
   static Future<void> _clearInstalledPanel(
     SharedPreferences prefs,
-    String? path,
   ) async {
     await prefs.remove(_prefPath);
     await prefs.remove(_prefVersion);
-    if (path == null) return;
-    try {
-      await Directory(path).delete(recursive: true);
-    } catch (_) {
-      // Cache cleanup is best-effort; falling back to bundled assets matters most.
-    }
+    // Reclaim obsolete directories during manual cleanup, never by a stored path.
   }
 
   static Future<String> getActiveVersion() async {
@@ -332,7 +332,13 @@ class WebPanelService {
     WebPanelVersionInfo info,
     void Function(double progress) onProgress,
   ) async {
-    await _cleanup;
+    while (_cleanup != null) {
+      try {
+        await _cleanup;
+      } catch (_) {
+        // Installation checks its own target paths independently.
+      }
+    }
     if (_installing) throw StateError('Panel installation is already running');
     _installing = true;
     try {
@@ -381,29 +387,41 @@ class WebPanelService {
     }
   }
 
-  /// Clean only abandoned temporary names under the app-owned panel directory.
+  static final _versionDirectory = RegExp(r'^[vV]?\d+(?:\.\d+)+$');
+  static final _serving = <String, int>{};
+
+  static String _key(String path) =>
+      Platform.isWindows ? path.toLowerCase() : path;
+
   static Future<void> cleanupTemporaryFiles() {
     if (_installing) {
-      return Future.error(StateError('Panel installation is already running'));
+      PartialCleanup.skipped();
+      return Future.value();
     }
-    return _cleanup ??=
-        _cleanupTemporaryFiles().whenComplete(() => _cleanup = null);
+    return _cleanup ??= _sweep().whenComplete(() => _cleanup = null);
   }
 
-  static Future<void> _cleanupTemporaryFiles() async {
+  static Future<void> _sweep() async {
+    var failed = false;
     await for (final entry in _temporaryFiles()) {
-      if (_installing) return;
-      final type = FileSystemEntity.typeSync(entry.path, followLinks: false);
-      if (type == FileSystemEntityType.file && entry is File) {
-        entry.deleteSync();
-      } else if (type == FileSystemEntityType.directory && entry is Directory) {
-        entry.deleteSync(recursive: true);
+      try {
+        final type =
+            await FileSystemEntity.type(entry.path, followLinks: false);
+        if (entry is File && type == FileSystemEntityType.file) {
+          await entry.delete();
+        } else if (entry is Directory &&
+            type == FileSystemEntityType.directory) {
+          final key = _key(await entry.resolveSymbolicLinks());
+          if (!_serving.containsKey(key)) await entry.delete(recursive: true);
+        }
+      } on FileSystemException {
+        failed = true;
       }
     }
+    if (failed) throw StateError('Some panel files could not be removed');
   }
 
-  static Future<int?> temporaryFilesSize() async {
-    if (_installing) return null;
+  static Future<int> temporaryFilesSize() async {
     var bytes = 0;
     await for (final entry in _temporaryFiles()) {
       if (entry is File) {
@@ -415,7 +433,7 @@ class WebPanelService {
         }
       }
     }
-    return _installing ? null : bytes;
+    return _installing ? 0 : bytes;
   }
 
   static Stream<FileSystemEntity> _temporaryFiles() async* {
@@ -427,38 +445,42 @@ class WebPanelService {
     if (rootType != FileSystemEntityType.directory) {
       throw StateError('The panel directory is unavailable');
     }
-    final root = await base.resolveSymbolicLinks();
+    final root = _key(await base.resolveSymbolicLinks());
     final prefs = await SharedPreferences.getInstance();
     final active = prefs.getString(_prefPath);
-    String? resolvedActive;
+    final protected = <String>{};
     if (active != null) {
-      try {
-        resolvedActive = await Directory(active).resolveSymbolicLinks();
-      } catch (_) {
-        // An unreadable active path is not a safe cleanup boundary.
-        throw StateError('The active panel directory could not be resolved');
+      protected.add(
+          _key(Directory(active).absolute.uri.normalizePath().toFilePath()));
+      if (await Directory(active).exists()) {
+        protected.add(_key(await Directory(active).resolveSymbolicLinks()));
       }
     }
     await for (final entry in base.list(followLinks: false)) {
       if (_installing) return;
-      final name =
-          entry.uri.pathSegments.where((value) => value.isNotEmpty).last;
-      final temporary = name == 'download.zip' ||
-          RegExp(r'^v?\d+(?:\.\d+)+\.staging$').hasMatch(name);
-      if (!temporary || entry.path == active || entry is Link) continue;
-      final resolved = await entry.resolveSymbolicLinks();
-      final normalized = Platform.isWindows ? resolved.toLowerCase() : resolved;
-      final protected =
-          Platform.isWindows ? resolvedActive?.toLowerCase() : resolvedActive;
-      if (protected != null &&
-          (protected == normalized ||
-              protected.startsWith('$normalized${Platform.pathSeparator}'))) {
+      final name = entry.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+      if (entry is File && name == 'download.zip') {
+        yield entry;
         continue;
       }
-      if (!resolved.startsWith('$root${Platform.pathSeparator}')) continue;
-      if (entry is File || entry is Directory && name.endsWith('.staging')) {
-        yield entry;
+      if (entry is! Directory) continue;
+      final version = name.replaceFirst(RegExp(r'\.(staging|backup)$'), '');
+      if (!_versionDirectory.hasMatch(version)) continue;
+      final path = _key(await entry.resolveSymbolicLinks());
+      if (!path.startsWith('$root${Platform.pathSeparator}')) continue;
+      if (_serving.containsKey(path) ||
+          protected.any((p) =>
+              p == path || p.startsWith('$path${Platform.pathSeparator}'))) {
+        continue;
       }
+      // Keep the only recovery copy after an interrupted directory swap.
+      final target = Directory.fromUri(base.uri.resolve(version));
+      if (name.endsWith('.backup') &&
+          protected.contains(_key(target.absolute.path)) &&
+          !await target.exists()) {
+        continue;
+      }
+      yield entry;
     }
   }
 
@@ -466,17 +488,27 @@ class WebPanelService {
     WebPanelVersionInfo info,
     void Function(double progress) onProgress,
   ) async {
-    if (NumericVersion.tryParse(info.tag) == null) {
+    if (!_versionDirectory.hasMatch(info.tag) ||
+        NumericVersion.tryParse(info.tag) == null) {
       throw FormatException(tr('版本格式异常'));
     }
     final appDir = await getApplicationSupportDirectory();
     final baseDir = Directory('${appDir.path}/zashboard');
     await baseDir.create(recursive: true);
+    if (await FileSystemEntity.type(baseDir.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      throw StateError('Unsafe panel directory');
+    }
 
     final zipFile = File('${baseDir.path}/download.zip');
     final newDir = Directory('${baseDir.path}/${info.tag}');
     final stagingDir = Directory('${newDir.path}.staging');
     final backupDir = Directory('${newDir.path}.backup');
+    for (final entry in [zipFile, newDir, stagingDir, backupDir]) {
+      if (await FileSystemEntity.isLink(entry.path)) {
+        throw StateError('Unsafe panel path');
+      }
+    }
     var switched = false;
     var backedUpExisting = false;
 
@@ -512,22 +544,12 @@ class WebPanelService {
       }
 
       final prefs = await SharedPreferences.getInstance();
-      final oldPath = prefs.getString(_prefPath);
       await prefs.setString(_prefVersion, info.tag);
       await prefs.setString(_prefPath, newDir.path);
 
       if (backupDir.existsSync()) await backupDir.delete(recursive: true);
       backedUpExisting = false;
       switched = false;
-      if (oldPath != null && oldPath != newDir.path) {
-        try {
-          final oldDir = Directory(oldPath);
-          if (oldDir.existsSync()) await oldDir.delete(recursive: true);
-        } catch (_) {
-          // The new panel is active; stale-cache cleanup must not fail this update.
-        }
-      }
-
       onProgress(1.0);
     } catch (_) {
       // Clean up staging files if download or extraction fails.
@@ -562,1004 +584,6 @@ class WebPanelService {
         uri.pathSegments[3] != 'download') {
       throw Exception(tr('发布包下载地址不可信，已拒绝更新'));
     }
-  }
-}
-
-class WebPanelControllerBridge {
-  static const maxRequestBytes = 8 * 1024 * 1024;
-  static const _pathRoot = '/__proxly_clash';
-
-  final String hostname;
-  final int port;
-  final String _token;
-  final HttpClient _client;
-  final String _session;
-  final ControllerConnectionState? connectionState;
-  final int? _connectionGeneration;
-  final int? deviceGeneration;
-  final Set<WebSocket> _webSockets = <WebSocket>{};
-  bool _closed = false;
-
-  WebPanelControllerBridge({
-    required this.hostname,
-    required this.port,
-    required String token,
-    HttpClient? client,
-    String? session,
-    this.connectionState,
-    this.deviceGeneration,
-  })  : _token = token,
-        _connectionGeneration = connectionState?.generation,
-        _client = client ?? HttpClient(),
-        _session = session ?? _randomSession() {
-    // Forward the original bytes with Content-Encoding. HttpClient otherwise
-    // decodes gzip while keeping that header, so WebKit tries to decode twice.
-    _client.autoUncompress = false;
-    _client.connectionTimeout = const Duration(seconds: 8);
-  }
-
-  String get secondaryPath => '$_pathRoot/$_session';
-
-  bool get isCurrentConnection =>
-      connectionState == null ||
-      connectionState!.generation == _connectionGeneration;
-
-  bool matches(Uri uri) =>
-      uri.path == secondaryPath || uri.path.startsWith('$secondaryPath/');
-
-  Future<bool> handle(HttpRequest request) async {
-    if (!matches(request.uri)) return false;
-    final store = ConnectionSettingsStore.instance;
-    final generation = deviceGeneration;
-    if (_closed ||
-        (generation != null && generation != store.deviceGeneration)) {
-      request.response.statusCode = HttpStatus.gone;
-      await request.response.close();
-      return true;
-    }
-    if (request.method == 'OPTIONS') {
-      _setCorsHeaders(request.response);
-      request.response.statusCode = HttpStatus.noContent;
-      await request.response.close();
-      return true;
-    }
-    if (!const {'GET', 'POST', 'PUT', 'PATCH', 'DELETE'}
-        .contains(request.method)) {
-      request.response.statusCode = HttpStatus.methodNotAllowed;
-      await request.response.close();
-      return true;
-    }
-
-    final relativePath = request.uri.path.substring(secondaryPath.length);
-    final upstreamPath = relativePath.isEmpty ? '/' : relativePath;
-    final observation = _observation();
-    try {
-      if (generation != null) store.requireDeviceGeneration(generation);
-      if (WebSocketTransformer.isUpgradeRequest(request)) {
-        await _proxyWebSocket(request, upstreamPath, observation);
-      } else if (generation != null && request.method != 'GET') {
-        await store.runRemoteOperation(
-          () => _proxyHttp(request, upstreamPath, observation),
-          expectedGeneration: generation,
-        );
-      } else {
-        await _proxyHttp(request, upstreamPath, observation);
-      }
-    } catch (error) {
-      if (!_closed && observation != null) {
-        if (error is SocketException || error is TimeoutException) {
-          connectionState!.reportOffline(observation);
-        } else if (error is WebSocketException &&
-            error.httpStatusCode != null) {
-          connectionState!.reportStatus(observation, error.httpStatusCode!);
-        }
-      }
-      try {
-        request.response.statusCode = HttpStatus.badGateway;
-        await request.response.close();
-      } catch (_) {
-        // The downstream socket may already be upgraded or closed.
-      }
-    }
-    return true;
-  }
-
-  (int, int)? _observation() {
-    final current = connectionState?.observe();
-    return current == null ? null : (_connectionGeneration!, current.$2);
-  }
-
-  Future<void> _proxyHttp(
-      HttpRequest request, String upstreamPath, (int, int)? observation) async {
-    final upstreamUri = Uri(
-      scheme: 'http',
-      host: hostname,
-      port: port,
-      path: upstreamPath,
-      query: request.uri.hasQuery ? request.uri.query : null,
-    );
-    final upstream = await _client
-        .openUrl(request.method, upstreamUri)
-        .timeout(const Duration(seconds: 10));
-    upstream
-      ..followRedirects = false
-      ..maxRedirects = 0;
-    _copyRequestHeaders(request.headers, upstream.headers);
-    if (_token.isNotEmpty) {
-      upstream.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
-    }
-
-    var received = 0;
-    await for (final chunk in request) {
-      received += chunk.length;
-      if (received > maxRequestBytes) {
-        upstream.abort();
-        request.response.statusCode = HttpStatus.requestEntityTooLarge;
-        await request.response.close();
-        return;
-      }
-      upstream.add(chunk);
-    }
-
-    final response = await upstream.close().timeout(
-      const Duration(seconds: 30),
-      onTimeout: () {
-        upstream.abort();
-        throw TimeoutException('Controller response timed out');
-      },
-    );
-    if (!_closed && observation != null) {
-      connectionState!.reportStatus(observation, response.statusCode);
-    }
-    request.response.statusCode = response.statusCode;
-    _copyResponseHeaders(response.headers, request.response.headers);
-    _setCorsHeaders(request.response);
-    await request.response.addStream(response);
-    await request.response.close();
-  }
-
-  Future<void> _proxyWebSocket(
-    HttpRequest request,
-    String upstreamPath,
-    (int, int)? observation,
-  ) async {
-    final upstreamUri = Uri(
-      scheme: 'ws',
-      host: hostname,
-      port: port,
-      path: upstreamPath,
-      query: request.uri.hasQuery ? request.uri.query : null,
-    );
-    final headers = _token.isEmpty
-        ? null
-        : <String, dynamic>{
-            HttpHeaders.authorizationHeader: 'Bearer $_token',
-          };
-    final handshake = _NoRedirectWebSocketClient(_client);
-    var expired = false;
-    final upstream = await WebSocket.connect(
-      upstreamUri.toString(),
-      headers: headers,
-      customClient: handshake,
-    ).then((socket) {
-      if (expired || _closed) {
-        unawaited(_closeSocket(socket));
-        throw StateError('Controller bridge is closed');
-      }
-      return socket;
-    }).timeout(const Duration(seconds: 10), onTimeout: () {
-      expired = true;
-      handshake.abort();
-      throw TimeoutException('Controller WebSocket handshake timed out');
-    });
-    if (_closed) {
-      await _closeSocket(upstream);
-      throw StateError('Controller bridge is closed');
-    }
-    late final WebSocket downstream;
-    try {
-      downstream = await WebSocketTransformer.upgrade(request);
-    } catch (_) {
-      await _closeSocket(upstream);
-      rethrow;
-    }
-    if (_closed) {
-      await Future.wait([_closeSocket(upstream), _closeSocket(downstream)]);
-      return;
-    }
-
-    _webSockets
-      ..add(upstream)
-      ..add(downstream);
-    void upstreamEnded() => _upstreamEnded(upstream, downstream);
-    void downstreamEnded() => _closeSocketPair(downstream, upstream);
-    downstream.listen(
-      (message) => _forwardSocketMessage(upstream, message, upstreamEnded),
-      onError: (_) => downstreamEnded(),
-      onDone: downstreamEnded,
-      cancelOnError: true,
-    );
-    upstream.listen(
-      (message) {
-        if (!_webSockets.contains(downstream)) return;
-        final current = _observation();
-        if (current != null) {
-          connectionState!.reportStatus(current, HttpStatus.ok);
-        }
-        _forwardSocketMessage(downstream, message, downstreamEnded);
-      },
-      onError: (_) => upstreamEnded(),
-      onDone: upstreamEnded,
-      cancelOnError: true,
-    );
-    if (observation != null) {
-      connectionState!.reportStatus(observation, HttpStatus.ok);
-    }
-  }
-
-  void _forwardSocketMessage(
-    WebSocket target,
-    Object? message,
-    void Function() onTargetClosed,
-  ) {
-    // A status listener can retire the bridge while handling a frame.
-    if (!_webSockets.contains(target)) return;
-    if (target.readyState == WebSocket.open) {
-      try {
-        target.add(message);
-        return;
-      } on StateError catch (error) {
-        // The write sink can close before readyState reflects the closure.
-        if (error.message != 'StreamSink is closed') rethrow;
-      }
-    }
-    onTargetClosed();
-  }
-
-  void _upstreamEnded(WebSocket upstream, WebSocket downstream) {
-    final observation = _observation();
-    if (_webSockets.contains(downstream) &&
-        downstream.readyState == WebSocket.open &&
-        observation != null) {
-      connectionState!.reportOffline(observation);
-    }
-    _closeSocketPair(upstream, downstream);
-  }
-
-  void _closeSocketPair(WebSocket source, WebSocket target) {
-    if (!_webSockets.remove(source)) return;
-    _webSockets.remove(target);
-    unawaited(_closeSocket(source));
-    unawaited(_closeSocket(target));
-  }
-
-  Future<void> _closeSocket(WebSocket socket) async {
-    try {
-      await socket.close();
-    } on IOException {
-      // A disconnected peer may no longer accept the close frame.
-    }
-  }
-
-  void close() {
-    if (_closed) return;
-    _closed = true;
-    final sockets = List<WebSocket>.of(_webSockets);
-    _webSockets.clear();
-    _client.close(force: true);
-    for (final socket in sockets) {
-      unawaited(_closeSocket(socket));
-    }
-  }
-
-  static void _copyRequestHeaders(
-    HttpHeaders source,
-    HttpHeaders target,
-  ) {
-    source.forEach((name, values) {
-      final lower = name.toLowerCase();
-      if (lower == HttpHeaders.hostHeader ||
-          lower == HttpHeaders.authorizationHeader ||
-          lower == HttpHeaders.contentLengthHeader ||
-          lower == HttpHeaders.connectionHeader) {
-        return;
-      }
-      target.set(name, values);
-    });
-  }
-
-  static void _copyResponseHeaders(
-    HttpHeaders source,
-    HttpHeaders target,
-  ) {
-    source.forEach((name, values) {
-      final lower = name.toLowerCase();
-      if (lower == HttpHeaders.contentLengthHeader ||
-          lower == HttpHeaders.transferEncodingHeader ||
-          lower == HttpHeaders.connectionHeader ||
-          lower == 'access-control-allow-origin') {
-        return;
-      }
-      target.set(name, values);
-    });
-  }
-
-  static void _setCorsHeaders(HttpResponse response) {
-    response.headers.set('Access-Control-Allow-Origin', '*');
-    response.headers.set(
-      'Access-Control-Allow-Headers',
-      'Content-Type, Authorization',
-    );
-    response.headers.set(
-      'Access-Control-Allow-Methods',
-      'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    );
-  }
-
-  static String _randomSession() {
-    final random = Random.secure();
-    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
-    return base64UrlEncode(bytes).replaceAll('=', '');
-  }
-}
-
-/// WebSocket.connect only uses openUrl; keep its handshake on the fixed endpoint.
-class _NoRedirectWebSocketClient implements HttpClient {
-  _NoRedirectWebSocketClient(this.client);
-  final HttpClient client;
-  HttpClientRequest? _request;
-  bool _aborted = false;
-
-  @override
-  Future<HttpClientRequest> openUrl(String method, Uri url) async {
-    final request = await client.openUrl(method, url);
-    if (_aborted) {
-      request.abort();
-      throw TimeoutException('WebSocket handshake expired');
-    }
-    _request = request;
-    return request
-      ..followRedirects = false
-      ..maxRedirects = 0;
-  }
-
-  void abort() {
-    _aborted = true;
-    _request?.abort();
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// Serves installed panel files to the local WebView.
-class FileHttpServer {
-  HttpServer? _server;
-  final String rootPath;
-  final WebPanelControllerBridge? controllerBridge;
-  int _port = 0;
-
-  FileHttpServer(this.rootPath, {this.controllerBridge});
-
-  int get port => _port;
-
-  Future<void> start() async {
-    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    _port = _server!.port;
-    _server!.listen(_handle);
-  }
-
-  Future<void> close() async {
-    await _server?.close(force: true);
-    _server = null;
-    controllerBridge?.close();
-  }
-
-  Future<void> _handle(HttpRequest request) async {
-    if (await controllerBridge?.handle(request) == true) return;
-    // Local resources already exist on disk; random ports must not duplicate them.
-    request.response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
-    if (await WebPanelFlagFont.handle(request)) return;
-    final root = await Directory(rootPath).resolveSymbolicLinks();
-    final requestedSegments = request.uri.pathSegments.isEmpty
-        ? const ['index.html']
-        : request.uri.pathSegments.where((segment) => segment.isNotEmpty);
-    final safeSegments = <String>[];
-    for (final segment in requestedSegments) {
-      if (segment == '.' ||
-          segment == '..' ||
-          segment.contains('/') ||
-          segment.contains('\\') ||
-          segment.contains('\u0000')) {
-        request.response.statusCode = HttpStatus.forbidden;
-        await request.response.close();
-        return;
-      }
-      safeSegments.add(segment);
-    }
-    if (safeSegments.isEmpty) safeSegments.add('index.html');
-
-    final relativePath = safeSegments.join('/');
-    final filePath = [root, ...safeSegments].join(Platform.pathSeparator);
-    final file = File(filePath);
-    if (file.existsSync()) {
-      final resolvedFile = await file.resolveSymbolicLinks();
-      if (!_isInsideRoot(resolvedFile, root)) {
-        request.response.statusCode = HttpStatus.forbidden;
-        await request.response.close();
-        return;
-      }
-      request.response.headers
-          .set(HttpHeaders.contentTypeHeader, _contentType(relativePath));
-      request.response.headers.set('Access-Control-Allow-Origin', '*');
-      await request.response.addStream(File(resolvedFile).openRead());
-    } else {
-      // Return index.html for SPA routes without a matching static file.
-      final index = File('$root${Platform.pathSeparator}index.html');
-      if (index.existsSync()) {
-        request.response.headers
-            .set(HttpHeaders.contentTypeHeader, 'text/html; charset=utf-8');
-        await request.response.addStream(index.openRead());
-      } else {
-        request.response.statusCode = HttpStatus.notFound;
-      }
-    }
-    await request.response.close();
-  }
-
-  bool _isInsideRoot(String path, String root) {
-    final normalizedRoot = root.endsWith(Platform.pathSeparator)
-        ? root
-        : '$root${Platform.pathSeparator}';
-    if (Platform.isWindows) {
-      return path.toLowerCase().startsWith(normalizedRoot.toLowerCase());
-    }
-    return path.startsWith(normalizedRoot);
-  }
-
-  String _contentType(String path) {
-    if (path.endsWith('.html')) return 'text/html; charset=utf-8';
-    if (path.endsWith('.js') || path.endsWith('.mjs')) {
-      return 'application/javascript';
-    }
-    if (path.endsWith('.css')) return 'text/css';
-    if (path.endsWith('.json')) return 'application/json';
-    if (path.endsWith('.png')) return 'image/png';
-    if (path.endsWith('.jpg') || path.endsWith('.jpeg')) return 'image/jpeg';
-    if (path.endsWith('.webp')) return 'image/webp';
-    if (path.endsWith('.svg')) return 'image/svg+xml';
-    if (path.endsWith('.ico')) return 'image/x-icon';
-    if (path.endsWith('.ttf')) return 'font/ttf';
-    if (path.endsWith('.woff2')) return 'font/woff2';
-    if (path.endsWith('.woff')) return 'font/woff';
-    if (path.endsWith('.webmanifest')) return 'application/manifest+json';
-    return 'application/octet-stream';
-  }
-}
-
-/// Serves bundled Flutter assets from an isolated random localhost port.
-class AssetHttpServer {
-  static const _entryAssetBudget = 4 * 1024 * 1024;
-  static final _entryAssetLink = RegExp(
-    r'''(?:src|href)\s*=\s*["'](?:\./)?(assets/[\w.-]+\.(?:m?js|css))["']''',
-  );
-  static Map<String, ByteData>? _bundledEntryAssets;
-  static Future<void>? _entryPreload;
-
-  Map<String, ByteData> _entryAssets = const {};
-  HttpServer? _server;
-  final String rootPath;
-  final WebPanelControllerBridge? controllerBridge;
-  int _port = 0;
-
-  AssetHttpServer(this.rootPath, {this.controllerBridge});
-
-  int get port => _port;
-
-  Future<void> start() async {
-    if (rootPath == WebPanelService.builtinAssetPath) {
-      if (_bundledEntryAssets == null) {
-        await (_entryPreload ??= _preloadBundledAssets().then((assets) {
-          _bundledEntryAssets = assets;
-          _entryPreload = null;
-        }));
-      }
-      _entryAssets = _bundledEntryAssets!;
-    }
-    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    _port = _server!.port;
-    _server!.listen(_handle);
-  }
-
-  static Future<Map<String, ByteData>> _preloadBundledAssets() async {
-    final assets = <String, ByteData>{};
-    const root = WebPanelService.builtinAssetPath;
-    const indexPath = '$root/index.html';
-    final String html;
-    try {
-      final index = await rootBundle.load(indexPath);
-      if (index.lengthInBytes > _entryAssetBudget) return assets;
-      html = utf8.decode(index.buffer.asUint8List(
-        index.offsetInBytes,
-        index.lengthInBytes,
-      ));
-      assets[indexPath] = index;
-    } catch (_) {
-      // The normal asset handler can retry a failed preload.
-      return assets;
-    }
-    var remaining = _entryAssetBudget - assets[indexPath]!.lengthInBytes;
-    final paths = _entryAssetLink.allMatches(html).map((m) => m[1]!).toSet();
-    for (final relativePath in paths.take(8)) {
-      final path = '$root/$relativePath';
-      try {
-        final data = await rootBundle.load(path);
-        if (data.lengthInBytes > remaining) continue;
-        assets[path] = data;
-        remaining -= data.lengthInBytes;
-      } catch (_) {
-        // Resources outside the preload are served normally when requested.
-      }
-    }
-    return assets;
-  }
-
-  Future<void> close() async {
-    await _server?.close(force: true);
-    _server = null;
-    controllerBridge?.close();
-  }
-
-  Future<void> _handle(HttpRequest request) async {
-    if (await controllerBridge?.handle(request) == true) return;
-    request.response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
-    if (await WebPanelFlagFont.handle(request)) return;
-    final requestedSegments = request.uri.pathSegments.isEmpty
-        ? const ['index.html']
-        : request.uri.pathSegments.where((segment) => segment.isNotEmpty);
-    final safeSegments = <String>[];
-    for (final segment in requestedSegments) {
-      if (segment == '.' ||
-          segment == '..' ||
-          segment.contains('/') ||
-          segment.contains('\\') ||
-          segment.contains('\u0000')) {
-        request.response.statusCode = HttpStatus.forbidden;
-        await request.response.close();
-        return;
-      }
-      safeSegments.add(segment);
-    }
-    if (safeSegments.isEmpty) safeSegments.add('index.html');
-
-    final relativePath = safeSegments.join('/');
-    final assetPath = '$rootPath/$relativePath';
-    final served = await _tryServeAsset(request, assetPath, relativePath);
-    if (!served) {
-      final fallbackServed =
-          await _tryServeAsset(request, '$rootPath/index.html', 'index.html');
-      if (!fallbackServed) {
-        request.response.statusCode = HttpStatus.notFound;
-      }
-    }
-    await request.response.close();
-  }
-
-  Future<bool> _tryServeAsset(
-    HttpRequest request,
-    String assetPath,
-    String relativePath,
-  ) async {
-    try {
-      final data = _entryAssets[assetPath] ?? await rootBundle.load(assetPath);
-      request.response.headers
-          .set(HttpHeaders.contentTypeHeader, _contentType(relativePath));
-      request.response.headers.set('Access-Control-Allow-Origin', '*');
-      request.response.add(data.buffer.asUint8List(
-        data.offsetInBytes,
-        data.lengthInBytes,
-      ));
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  String _contentType(String path) {
-    if (path.endsWith('.html')) return 'text/html; charset=utf-8';
-    if (path.endsWith('.js') || path.endsWith('.mjs')) {
-      return 'application/javascript';
-    }
-    if (path.endsWith('.css')) return 'text/css';
-    if (path.endsWith('.json')) return 'application/json';
-    if (path.endsWith('.png')) return 'image/png';
-    if (path.endsWith('.jpg') || path.endsWith('.jpeg')) return 'image/jpeg';
-    if (path.endsWith('.webp')) return 'image/webp';
-    if (path.endsWith('.svg')) return 'image/svg+xml';
-    if (path.endsWith('.ico')) return 'image/x-icon';
-    if (path.endsWith('.ttf')) return 'font/ttf';
-    if (path.endsWith('.woff2')) return 'font/woff2';
-    if (path.endsWith('.woff')) return 'font/woff';
-    if (path.endsWith('.webmanifest')) return 'application/manifest+json';
-    return 'application/octet-stream';
-  }
-}
-
-class WebPanelAuthScript {
-  WebPanelAuthScript._();
-
-  static String build({
-    required String hostname,
-    required String port,
-    required String secondaryPath,
-    bool dispatchEvents = false,
-  }) {
-    final apiList = jsonEncode([
-      {
-        'uuid': 'proxly-current',
-        'type': 'clash',
-        'protocol': 'http',
-        'secondaryPath': secondaryPath,
-        'host': hostname,
-        'port': port,
-        'password': '',
-        'label': 'Proxly',
-        'disableUpgradeCore': false,
-      }
-    ]);
-    final apiListLiteral = jsonEncode(apiList);
-    final activeUuidLiteral = jsonEncode('proxly-current');
-    final dispatchLiteral = dispatchEvents ? 'true' : 'false';
-
-    return """
-      (function(){try{
-        const apiList = $apiListLiteral;
-        const activeUuid = $activeUuidLiteral;
-        localStorage.setItem('setup/api-list', apiList);
-        localStorage.setItem('setup/active-uuid', activeUuid);
-        if ($dispatchLiteral) {
-          [
-            ['setup/api-list', apiList],
-            ['setup/active-uuid', activeUuid]
-          ].forEach(function([key, value]) {
-            window.dispatchEvent(new StorageEvent('storage', {
-              key: key,
-              newValue: value,
-              storageArea: window.localStorage
-            }));
-          });
-        }
-      }catch(e){}})();
-    """;
-  }
-}
-
-class WebPanelCoreSettingsSyncScript {
-  WebPanelCoreSettingsSyncScript._();
-
-  static const pendingStorageKey = '__proxly_core_settings_import_pending_v1';
-
-  static String build() {
-    final pendingKey = jsonEncode(pendingStorageKey);
-    return """
-      (function(){try{
-        const stateKey = '__proxlyCoreSettingsSyncV1';
-        const pendingKey = $pendingKey;
-        if (window[stateKey]) {
-          window.__proxlyCoreImportPending =
-            sessionStorage.getItem(pendingKey) !== null;
-          return;
-        }
-        window[stateKey] = true;
-        window.__proxlyCoreImportPending =
-          sessionStorage.getItem(pendingKey) !== null;
-
-        let candidate = null;
-        function isCoreSettingsRequest(url, method) {
-          if (String(method || 'GET').toUpperCase() !== 'GET') return false;
-          try {
-            const parsed = new URL(String(url || ''), window.location.href);
-            return parsed.pathname.endsWith('/storage/zashboard');
-          } catch (_) {
-            return false;
-          }
-        }
-        function captureCandidate(value) {
-          if (!value || typeof value !== 'object' || Array.isArray(value)) {
-            return;
-          }
-          candidate = value;
-        }
-        function markConfirmedImport(key, value) {
-          if (candidate && key === 'cache/auto-sync-settings-hash') {
-            candidate = null;
-            return;
-          }
-          if (!candidate || !String(key || '').startsWith('config/')) return;
-          if (!Object.prototype.hasOwnProperty.call(candidate, key)) return;
-          if (String(candidate[key]) !== String(value)) return;
-          sessionStorage.setItem(pendingKey, JSON.stringify(candidate));
-          window.__proxlyCoreImportPending = true;
-          candidate = null;
-        }
-
-        const originalSetItem = Storage.prototype.setItem;
-        Storage.prototype.setItem = function(key, value) {
-          const result = originalSetItem.apply(this, arguments);
-          if (this === window.localStorage) {
-            markConfirmedImport(String(key), String(value));
-          }
-          return result;
-        };
-
-        const originalFetch = window.fetch;
-        if (typeof originalFetch === 'function') {
-          window.fetch = function(input, init) {
-            const url = typeof input === 'string' ? input :
-              (input && input.url) || '';
-            const method = (init && init.method) ||
-              (input && input.method) || 'GET';
-            const responsePromise = originalFetch.apply(this, arguments);
-            if (!isCoreSettingsRequest(url, method)) return responsePromise;
-            return responsePromise.then(async function(response) {
-              if (response && response.ok) {
-                try { captureCandidate(await response.clone().json()); } catch (_) {}
-              }
-              return response;
-            });
-          };
-        }
-
-        const originalOpen = XMLHttpRequest.prototype.open;
-        const originalSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function(method, url) {
-          this.__proxlyCoreSettingsRequest =
-            isCoreSettingsRequest(url, method);
-          return originalOpen.apply(this, arguments);
-        };
-        XMLHttpRequest.prototype.send = function() {
-          if (this.__proxlyCoreSettingsRequest) {
-            this.addEventListener('load', function() {
-              if (this.status < 200 || this.status >= 300) return;
-              try {
-                const value = this.responseType === 'json'
-                  ? this.response
-                  : JSON.parse(this.responseText);
-                captureCandidate(value);
-              } catch (_) {}
-            }, { capture: true, once: true });
-          }
-          return originalSend.apply(this, arguments);
-        };
-      }catch(e){}})();
-    """;
-  }
-
-  static String consumePending() {
-    final pendingKey = jsonEncode(pendingStorageKey);
-    return """
-      (function(){try{
-        const key = $pendingKey;
-        const raw = sessionStorage.getItem(key);
-        if (raw !== null) sessionStorage.removeItem(key);
-        window.__proxlyCoreImportPending = false;
-        return raw;
-      }catch(e){ return null; }})();
-    """;
-  }
-}
-
-class WebPanelLayoutScript {
-  WebPanelLayoutScript._();
-
-  // Flutter already positions the WebView below its status bar and app bar.
-  static const nativeInsets = r'''
-(() => {
-  function apply() {
-    if (document.getElementById('__proxly_native_insets')) return;
-    const style = document.createElement('style');
-    style.id = '__proxly_native_insets';
-    style.textContent = `
-      #app-content .home-page .overlay-glass.top-0.left-0.right-0 {
-        padding-top: 0 !important;
-      }
-      #app-content > .status-bar-tint { display: none !important; }
-    `;
-    (document.head || document.documentElement).appendChild(style);
-  }
-  if (document.documentElement) apply();
-  else document.addEventListener('DOMContentLoaded', apply, {once: true});
-})();
-''';
-
-  static String buildDockless({
-    bool proxyTab = false,
-    bool connectionsTab = false,
-  }) {
-    assert(
-      !(proxyTab && connectionsTab),
-      'Proxy and connections scroll modes are mutually exclusive.',
-    );
-    final markerClass = proxyTab
-        ? '__proxly_dockless __proxly_proxy_tab_scroll'
-        : connectionsTab
-            ? '__proxly_dockless __proxly_connections_tab_scroll'
-            : '__proxly_dockless';
-    final styleId = proxyTab
-        ? '__proxly_dockless_proxy_style'
-        : connectionsTab
-            ? '__proxly_dockless_connections_style'
-            : '__proxly_dockless_layout_style';
-    final css = <String>[
-      'html.__proxly_dockless { height: var(--app-height, 100dvh) !important; max-height: var(--app-height, 100dvh) !important; overflow: hidden !important; overscroll-behavior: none !important; }',
-      'html.__proxly_dockless body, html.__proxly_dockless #app, html.__proxly_dockless #app-content { height: var(--app-height, 100dvh) !important; min-height: 0 !important; max-height: var(--app-height, 100dvh) !important; overflow: hidden !important; overscroll-behavior: none !important; }',
-      'html.__proxly_dockless body { margin: 0 !important; }',
-      'html.__proxly_dockless .home-page { height: 100% !important; min-height: 0 !important; max-height: 100% !important; overflow: hidden !important; }',
-      // Keep an invisible zero-height box at the viewport bottom. Zashboard
-      // measures its top to size virtual lists; display:none would add an
-      // entire viewport of blank padding to those lists.
-      'html.__proxly_dockless .home-page .dock, html.__proxly_dockless .home-page nav.tab-bar { display: flex !important; position: fixed !important; top: 100% !important; bottom: auto !important; height: 0 !important; min-height: 0 !important; padding: 0 !important; margin: 0 !important; border: 0 !important; transform: none !important; overflow: hidden !important; visibility: hidden !important; pointer-events: none !important; }',
-      'html.__proxly_dockless .home-page .dock + .fixed.bottom-0, html.__proxly_dockless .home-page nav.tab-bar + .fixed.bottom-0 { display: none !important; }',
-      if (proxyTab)
-        'html.__proxly_proxy_tab_scroll .home-page > [class~="relative"][class~="flex-1"][class~="overflow-hidden"] > [class~="absolute"][class~="flex"][class~="h-full"][class~="w-full"][class~="flex-col"][class~="overflow-y-auto"]:has([class~="h-full"][class~="min-w-0"][class~="flex-1"][class~="overflow-y-scroll"]) { overflow-y: hidden !important; overscroll-behavior-y: none !important; }',
-      if (proxyTab)
-        'html.__proxly_proxy_tab_scroll .home-page [class~="h-full"][class~="min-w-0"][class~="flex-1"][class~="overflow-y-scroll"] { height: 100% !important; min-height: 0 !important; max-height: 100% !important; overflow-y: scroll !important; overscroll-behavior-y: none !important; touch-action: pan-y !important; -webkit-overflow-scrolling: touch !important; scroll-padding-bottom: 0 !important; padding-bottom: 0 !important; }',
-      if (connectionsTab)
-        'html.__proxly_connections_tab_scroll .home-page > [class~="relative"][class~="flex-1"][class~="overflow-hidden"] > [class~="absolute"][class~="flex"][class~="h-full"][class~="w-full"][class~="flex-col"][class~="overflow-y-auto"] { overflow-y: hidden !important; overscroll-behavior-y: none !important; }',
-      if (connectionsTab)
-        'html.__proxly_connections_tab_scroll .home-page [class~="relative"][class~="flex"][class~="size-full"][class~="flex-col"][class~="overflow-hidden"] { height: 100% !important; min-height: 0 !important; max-height: 100% !important; padding-bottom: 0 !important; }',
-      if (connectionsTab)
-        'html.__proxly_connections_tab_scroll .home-page [class~="relative"][class~="flex"][class~="size-full"][class~="flex-col"][class~="overflow-hidden"] > [class~="flex"][class~="h-full"][class~="w-full"][class~="flex-col"][class~="overflow-y-auto"] { height: 100% !important; min-height: 0 !important; max-height: 100% !important; flex: 1 1 auto !important; overflow-y: auto !important; overscroll-behavior-y: none !important; touch-action: pan-y !important; -webkit-overflow-scrolling: touch !important; scroll-padding-bottom: 0 !important; padding-bottom: 0 !important; }',
-      if (connectionsTab)
-        'html.__proxly_connections_tab_scroll .home-page [class~="relative"][class~="flex"][class~="size-full"][class~="flex-col"][class~="overflow-hidden"] > .base-container.m-3.h-full.overflow-auto { height: auto !important; min-height: 0 !important; max-height: none !important; flex: 1 1 auto !important; margin-bottom: 0 !important; overflow: auto !important; overscroll-behavior-y: none !important; touch-action: pan-y !important; -webkit-overflow-scrolling: touch !important; scroll-padding-bottom: 0 !important; padding-bottom: 0 !important; }',
-    ].join('\n');
-
-    return """
-      (function(){try{
-        const stateKey = '__proxlyDocklessLayoutV4';
-        const styleId = ${jsonEncode(styleId)};
-        const css = ${jsonEncode(css)};
-        const markerClasses = ${jsonEncode(markerClass)}.split(' ');
-        const state = window[stateKey] || (window[stateKey] = {});
-
-        function viewportHeight() {
-          return (window.visualViewport && window.visualViewport.height) ||
-            window.innerHeight ||
-            document.documentElement.clientHeight ||
-            0;
-        }
-
-        function applyViewportHeight() {
-          const height = viewportHeight();
-          if (height > 0) {
-            document.documentElement.style.setProperty(
-              '--app-height',
-              height + 'px'
-            );
-          }
-        }
-
-        function ensureStyle() {
-          let style = document.getElementById(styleId);
-          if (!style) {
-            style = document.createElement('style');
-            style.id = styleId;
-            (document.head || document.documentElement).appendChild(style);
-          }
-          if (style.textContent !== css) {
-            style.textContent = css;
-          }
-        }
-
-        function applyDocklessLayout() {
-          document.documentElement.classList.add.apply(
-            document.documentElement.classList,
-            markerClasses
-          );
-          applyViewportHeight();
-          ensureStyle();
-        }
-
-        if (state.version === 4 && state.apply) {
-          state.apply();
-          return;
-        }
-
-        state.version = 4;
-        state.apply = applyDocklessLayout;
-
-        window.addEventListener('resize', applyViewportHeight);
-        window.addEventListener('orientationchange', applyViewportHeight);
-        if (window.visualViewport) {
-          window.visualViewport.addEventListener(
-            'resize',
-            applyViewportHeight
-          );
-        }
-        window.addEventListener('load', applyDocklessLayout, { once: true });
-        document.addEventListener(
-          'DOMContentLoaded',
-          applyDocklessLayout,
-          { once: true }
-        );
-
-        applyDocklessLayout();
-      }catch(e){}})();
-    """;
-  }
-}
-
-class WebPanelAppearanceScript {
-  WebPanelAppearanceScript._();
-
-  static String build({
-    required bool isDark,
-    required String language,
-    bool dispatchEvents = false,
-  }) {
-    final themeLiteral = jsonEncode(isDark ? 'dark' : 'light');
-    final languageLiteral = jsonEncode(language);
-    final dispatchLiteral = dispatchEvents ? 'true' : 'false';
-
-    return """
-      (function(){try{
-        const theme = $themeLiteral;
-        const language = $languageLiteral;
-        const shouldDispatch = $dispatchLiteral;
-        function setManagedItem(key, value) {
-          const oldValue = localStorage.getItem(key);
-          localStorage.setItem(key, value);
-          if (shouldDispatch) {
-            window.dispatchEvent(new StorageEvent('storage', {
-              key: key,
-              oldValue: oldValue,
-              newValue: value,
-              url: window.location.href,
-              storageArea: window.localStorage
-            }));
-          }
-        }
-        function setNavigatorLocale() {
-          try {
-            Object.defineProperty(navigator, 'language', {
-              get: function() { return language; },
-              configurable: true
-            });
-            Object.defineProperty(navigator, 'languages', {
-              get: function() { return [language]; },
-              configurable: true
-            });
-          } catch (_) {}
-        }
-        function applyDom() {
-          document.documentElement.lang = language;
-          document.documentElement.setAttribute('data-theme', theme);
-          document.documentElement.style.colorScheme = theme;
-          if (document.body) {
-            document.body.setAttribute('data-theme', theme);
-            document.body.style.colorScheme = theme;
-          }
-        }
-        setNavigatorLocale();
-        setManagedItem('config/auto-theme', 'false');
-        setManagedItem('config/default-theme', theme);
-        setManagedItem('config/dark-theme', 'dark');
-        setManagedItem('config/language', language);
-        applyDom();
-        document.addEventListener('DOMContentLoaded', applyDom, { once: true });
-        requestAnimationFrame(applyDom);
-        if (shouldDispatch) {
-          window.dispatchEvent(new CustomEvent('proxly:appearance-change', {
-            detail: { theme: theme, language: language }
-          }));
-          window.dispatchEvent(new Event('resize'));
-          try { window.dispatchEvent(new Event('visibilitychange')); } catch (_) {}
-          try { document.dispatchEvent(new Event('visibilitychange')); } catch (_) {}
-          try { window.dispatchEvent(new PopStateEvent('popstate', { state: history.state })); } catch (_) {}
-          try { window.dispatchEvent(new HashChangeEvent('hashchange')); } catch (_) {}
-        }
-      }catch(e){}})();
-    """;
   }
 }
 

@@ -1,3 +1,6 @@
+import 'package:proxly/pages/connections_page.dart';
+import 'package:proxly/pages/proxy_page.dart';
+import 'package:proxly/pages/developer_options_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,15 +9,14 @@ import 'package:http/testing.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:proxly/app_route_observer.dart';
 import 'package:proxly/l10n/app_locale.dart';
-import 'package:proxly/pages/connections_page.dart';
+import 'package:proxly/features/panels/native_connections.dart';
 import 'package:proxly/pages/main_shell.dart';
 import 'package:proxly/services/clash_service.dart';
 import 'package:proxly/services/connection_settings_store.dart';
 import 'package:proxly/services/controller_connection_state.dart';
 import 'package:proxly/services/router_detection_session.dart';
 import 'package:proxly/services/router_tool.dart';
-import 'package:proxly/services/web_panel_service.dart';
-import 'package:proxly/pages/proxy_page.dart';
+import 'package:proxly/features/panels/native_proxies.dart';
 import 'package:proxly/pages/settings_page.dart';
 import 'package:proxly/theme/app_theme.dart';
 import 'package:proxly/widgets/adaptive_ui.dart';
@@ -214,7 +216,7 @@ void main() {
           TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
 
   testWidgets(
-      'saving Nikki clears edited borders and opens Zashboard from the Proxy tab',
+      'saving Nikki clears edited borders and opens native proxies from the Proxy tab',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'app_language': 'en',
@@ -240,6 +242,8 @@ void main() {
         .onTap!(index);
 
     selectTab(3);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings_controller_expand')));
     await tester.pumpAndSettle();
     final address = find.byKey(const ValueKey('controller_address_field'));
     final port = find.byKey(const ValueKey('controller_port_field'));
@@ -335,8 +339,8 @@ void main() {
 
     selectTab(1);
     await tester.pump();
-    final proxy = tester.widget<ProxyPage>(find.byType(ProxyPage));
-    expect(proxy.asTab, isTrue);
+    final proxy = tester.widget<NativeProxies>(find.byType(NativeProxies));
+    expect(proxy.active, isTrue);
     expect((await store.load()).routerTool, RouterTool.nikki);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -347,6 +351,7 @@ void main() {
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'automatic_update_check_enabled': false,
+      'use_zashboard_tabs': true,
     });
     await ConnectionSettingsStore.instance.initializeProfiles();
     await ClashService.instance.loadConfig();
@@ -384,7 +389,41 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
 
-  testWidgets('web connections mounts on first visit despite the legacy mode',
+  testWidgets('online home does not preload inactive native tabs',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'automatic_update_check_enabled': false,
+    });
+    await ConnectionSettingsStore.instance.initializeProfiles();
+    await ClashService.instance.loadConfig();
+    final connection = ControllerConnectionState.instance;
+    final session = _CountingSession();
+    addTearDown(session.dispose);
+    addTearDown(connection.reset);
+    await tester.pumpWidget(AppLocaleScope(
+      controller: AppLocaleController.instance,
+      child: MaterialApp(
+        navigatorObservers: [shellRouteObserver],
+        home: MainShell(detectionSession: session),
+      ),
+    ));
+    await tester.pump();
+
+    final proxy = find.byType(NativeProxies, skipOffstage: false);
+    final connections = find.byType(NativeConnections, skipOffstage: false);
+    connection.reportStatus(connection.observe(), 200);
+    await tester.pump(const Duration(seconds: 2));
+    expect(proxy, findsNothing);
+    expect(connections, findsNothing);
+    final bar =
+        tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
+    expect(bar.currentIndex, 0);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('native connections mount on first visit despite the legacy mode',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'app_language': 'zh_CN',
@@ -402,8 +441,8 @@ void main() {
       ),
     ));
     await tester.pump();
-    expect(find.byType(ProxyPage, skipOffstage: false), findsNothing);
-    expect(find.byType(ConnectionsPage, skipOffstage: false), findsNothing);
+    expect(find.byType(NativeProxies, skipOffstage: false), findsNothing);
+    expect(find.byType(NativeConnections, skipOffstage: false), findsNothing);
     expect(find.byType(SettingsPage, skipOffstage: false), findsNothing);
 
     void select(int index) => tester
@@ -411,18 +450,18 @@ void main() {
         .onTap!(index);
     select(2);
     await tester.pump();
-    final page = find.byType(ConnectionsPage, skipOffstage: false);
+    final page = find.byType(NativeConnections, skipOffstage: false);
     final state = tester.state(page);
-    expect(WebPanelSync.instance.connectionsTabActive, isTrue);
+    expect(tester.widget<NativeConnections>(page).active, isTrue);
     select(0);
     await tester.pump();
     expect(tester.state(page), same(state));
-    expect(WebPanelSync.instance.connectionsTabActive, isFalse);
+    expect(tester.widget<NativeConnections>(page).active, isFalse);
     expect(TickerMode.valuesOf(tester.element(page)).enabled, isFalse);
     select(2);
     await tester.pump();
     expect(tester.state(page), same(state));
-    expect(WebPanelSync.instance.connectionsTabActive, isTrue);
+    expect(tester.widget<NativeConnections>(page).active, isTrue);
 
     navigator.currentState!.push(MaterialPageRoute<void>(
         builder: (_) => const Scaffold(body: Text('cover'))));
@@ -430,11 +469,66 @@ void main() {
     navigator.currentState!.pop();
     await tester.pumpAndSettle();
     expect(tester.state(page), same(state));
-    expect(WebPanelSync.instance.connectionsTabActive, isTrue);
-    expect(find.byType(ProxyPage, skipOffstage: false), findsNothing);
+    expect(tester.widget<NativeConnections>(page).active, isTrue);
+    expect(find.byType(NativeProxies, skipOffstage: false), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 4));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('advanced panel choice swaps both tabs and persists',
+      (tester) async {
+    SharedPreferences.setMockInitialValues(
+        {'app_language': 'zh_CN', 'automatic_update_check_enabled': false});
+    await AppLocaleController.instance.load();
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(AppLocaleScope(
+        controller: AppLocaleController.instance,
+        child: MaterialApp(
+            theme: AppTheme.light(),
+            navigatorKey: navigator,
+            navigatorObservers: [shellRouteObserver],
+            home: const MainShell())));
+    await tester.pumpAndSettle();
+    void select(int index) => tester
+        .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))
+        .onTap!(index);
+    Future<void> choose(String from, String to) async {
+      select(3);
+      await tester.pumpAndSettle();
+      navigator.currentState!.push(MaterialPageRoute<void>(
+          builder: (_) => const DeveloperOptionsPage()));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(from));
+      await tester.tap(find.text(from));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(to).last);
+      await tester.pumpAndSettle();
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(
+          (await SharedPreferences.getInstance()).getBool('use_zashboard_tabs'),
+          to == 'Zashboard');
+    }
+
+    await choose('原生', 'Zashboard');
+    select(1);
+    await tester.pump();
+    expect(find.byType(ProxyPage), findsOneWidget);
+    select(2);
+    await tester.pump();
+    expect(find.byType(ConnectionsPage), findsOneWidget);
+    await choose('Zashboard', '原生');
+    expect(find.byType(ProxyPage, skipOffstage: false), findsNothing);
+    expect(find.byType(ConnectionsPage, skipOffstage: false), findsNothing);
+    select(1);
+    await tester.pump();
+    expect(find.byType(NativeProxies), findsOneWidget);
+    select(2);
+    await tester.pump();
+    expect(find.byType(NativeConnections), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 5));
   });
 
   for (final tool in [RouterTool.singBox, RouterTool.passWall]) {
@@ -471,16 +565,15 @@ void main() {
       expect(bar().items, hasLength(4));
       bar().onTap!(2);
       await tester.pump();
-      expect(find.byType(ConnectionsPage), findsOneWidget);
+      expect(find.byType(NativeConnections), findsOneWidget);
 
       await selectBackend(tool);
       await tester.pump();
       expect(bar().items.map((item) => item.label), ['Home', 'Settings']);
       expect(bar().currentIndex, 0);
-      expect(find.byType(ConnectionsPage, skipOffstage: false), findsNothing);
-      expect(find.byType(ProxyPage, skipOffstage: false), findsNothing);
+      expect(find.byType(NativeConnections, skipOffstage: false), findsNothing);
+      expect(find.byType(NativeProxies, skipOffstage: false), findsNothing);
       expect(find.byTooltip('Console'), findsNothing);
-      expect(WebPanelSync.instance.connectionsTabActive, isFalse);
 
       bar().onTap!(1);
       await tester.pump();

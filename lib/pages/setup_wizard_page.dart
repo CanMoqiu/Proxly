@@ -7,17 +7,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../features/app_configuration/app_configuration.dart';
+import '../features/app_configuration/router_backup.dart';
 import '../features/app_configuration/app_configuration_actions.dart';
+import '../features/appearance/appearance_page.dart';
+import '../features/panels/panel_selector.dart';
 import '../features/onboarding/setup_legal.dart';
 import '../features/onboarding/setup_theme_preview.dart';
 import '../main.dart';
 import '../services/connection_settings_store.dart';
 import '../services/clash_host_validator.dart';
 import '../services/clash_service.dart';
+import '../services/connection_panel_preferences.dart';
 import '../services/connection_feedback.dart';
 import '../services/router_detection_service.dart';
 import '../services/router_tool.dart';
 import '../theme/app_theme.dart';
+import '../theme/appearance.dart';
 import '../widgets/adaptive_ui.dart';
 import '../widgets/app_feedback.dart';
 import '../widgets/controller_form_fields.dart';
@@ -36,7 +41,11 @@ Future<DeviceProfile?> confirmDemoDownload(BuildContext context) =>
 /// Guides initial Clash connection setup.
 /// Shown by AppStartup when no controller address is configured.
 class SetupWizardPage extends StatefulWidget {
-  const SetupWizardPage({super.key, this.detectionService});
+  const SetupWizardPage(
+      {super.key,
+      this.detectionService,
+      this.readBackup = RouterBackup.readDuringSetup});
+  final Future<AppConfiguration?> Function(ConnectionSettings) readBackup;
   final RouterDetectionService? detectionService;
 
   @override
@@ -87,6 +96,9 @@ class _SetupWizardPageState extends State<SetupWizardPage>
   bool _testSuccess = false;
   bool _hostRequiredError = false;
   ThemeMode _themeMode = ProxlyApp.activeThemeMode;
+  Appearance? _appearanceDraft;
+  bool? _panelDraft;
+  bool _savedPanel = false;
 
   @override
   void initState() {
@@ -96,6 +108,44 @@ class _SetupWizardPageState extends State<SetupWizardPage>
     _tokenController.addListener(_clearTestResultOnInput);
     _sshPortController.addListener(_clearTestResultOnInput);
     _sshPasswordController.addListener(_clearTestResultOnInput);
+    _loadPanelPreference();
+  }
+
+  Future<void> _loadPanelPreference() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (mounted) {
+        setState(() => _savedPanel =
+            prefs.getBool(ConnectionPanelPreferences.useZashboardTabsKey) ??
+                false);
+      }
+    } catch (_) {
+      // Native panels are the default when the stored choice cannot be read.
+    }
+  }
+
+  void _setAppearance(Appearance value) {
+    if (!mounted) return;
+    setState(() => _appearanceDraft = value);
+    Appearance.current.value = value;
+  }
+
+  Future<void> _saveAppearanceAndPanel(SharedPreferences prefs) async {
+    if (!await prefs.setString('theme_mode', _themeModeString(_themeMode))) {
+      throw StateError('Theme mode write failed');
+    }
+    if (_appearanceDraft case final appearance?) {
+      if (!await prefs.setString(
+          Appearance.preferenceKey, appearance.encoded)) {
+        throw StateError('Appearance write failed');
+      }
+    }
+    if (_panelDraft case final useZashboard?) {
+      if (!await prefs.setBool(
+          ConnectionPanelPreferences.useZashboardTabsKey, useZashboard)) {
+        throw StateError('Panel preference write failed');
+      }
+    }
   }
 
   @override
@@ -140,7 +190,13 @@ class _SetupWizardPageState extends State<SetupWizardPage>
     }
     final theme = configuration.themeMode;
     if (theme != null) _setThemeMode(AppTheme.modeFromPreference(theme));
-    setState(() => _importedConfiguration = configuration);
+    if (configuration.encodedAppearance case final appearance?) {
+      _setAppearance(Appearance.decode(appearance));
+    }
+    setState(() {
+      _importedConfiguration = configuration;
+      _panelDraft = configuration.useZashboardTabs ?? _panelDraft;
+    });
   }
 
   void _goToStep(int step) {
@@ -175,10 +231,7 @@ class _SetupWizardPageState extends State<SetupWizardPage>
           : null;
   bool get _passWall => _visibleBackend == RouterTool.passWall;
 
-  Future<void> _chooseRouterTool() async {
-    final selected =
-        await showControllerBackendPicker(context, _visibleBackend);
-    if (!mounted || selected == null) return;
+  void _chooseRouterTool(RouterTool selected) {
     setState(() {
       _routerTool = selected;
       _manualRouterTool = true;
@@ -328,9 +381,7 @@ class _SetupWizardPageState extends State<SetupWizardPage>
       _setTestResult(
           passWall
               ? PassWallAdapter.failureMessage(error)
-              : error is StateError && error.message == 'unauthorized'
-                  ? '密钥验证失败，请检查后重试'
-                  : ConnectionFeedback.unavailable,
+              : ConnectionFeedback.testFailure(error),
           success: false);
     } finally {
       if (mounted) setState(() => _testing = false);
@@ -344,8 +395,7 @@ class _SetupWizardPageState extends State<SetupWizardPage>
     });
     try {
       if (await confirmDemoDownload(context) == null || !mounted) return;
-      await (await SharedPreferences.getInstance())
-          .setString('theme_mode', _themeModeString(_themeMode));
+      await _saveAppearanceAndPanel(await SharedPreferences.getInstance());
       await ClashService.instance.loadConfig();
       if (mounted) {
         Navigator.of(context).pushReplacement(
@@ -365,6 +415,39 @@ class _SetupWizardPageState extends State<SetupWizardPage>
     }
   }
 
+  Future<AppConfiguration?> _checkBackup(ConnectionSettings device) async {
+    try {
+      final backup = await widget.readBackup(device);
+      if (!mounted || backup == null || _currentStep != _connectionStep) {
+        return null;
+      }
+      final restore = await AppPopup.dialog<bool>(
+        context: context,
+        builder: (context) => AppDialog(
+          title: Text(tr('从软路由恢复')),
+          content: Text(
+              '${device.host}\n\n${tr("发现 Proxly 备份。恢复应用偏好和其他设备？本次填写的连接信息会保留。")}'),
+          actions: [
+            AppActionButton(
+                variant: AppButtonVariant.text,
+                onPressed: () => AppPopup.close(context, false),
+                child: Text(tr('跳过'))),
+            AppActionButton(
+                onPressed: () => AppPopup.close(context, true),
+                child: Text(tr('恢复'))),
+          ],
+        ),
+      );
+      return restore == true ? backup : null;
+    } catch (_) {
+      if (mounted) {
+        AppFeedback.showSnackBar(context, tr('无法读取软路由备份，已跳过恢复'),
+            tone: AppFeedbackTone.warning);
+      }
+      return null;
+    }
+  }
+
   Future<void> _finish(String host, int sshPort) async {
     final deviceName = _deviceNameController.text.trim();
     final device = ConnectionSettings(
@@ -376,24 +459,42 @@ class _SetupWizardPageState extends State<SetupWizardPage>
       routerTool: _routerTool,
       core: _core,
     );
-    final themeMode = _themeModeString(_themeMode);
+    final input = _detectionInput;
+    final remote =
+        _importedConfiguration == null && device.sshPassword.isNotEmpty
+            ? await _checkBackup(device)
+            : null;
+    if (!mounted ||
+        _currentStep != _connectionStep ||
+        input != _detectionInput) {
+      return;
+    }
+    final themeMode = remote?.themeMode ?? _themeModeString(_themeMode);
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (_importedConfiguration case final configuration?) {
+      if ((_importedConfiguration ?? remote) case final configuration?) {
         await configuration.restoreDuringSetup(
-          name: deviceName.isEmpty ? host : deviceName,
+          name: deviceName.isEmpty
+              ? (remote?.firstDevice?.name ?? host)
+              : deviceName,
           device: device,
           themeMode: themeMode,
+          appearance: _appearanceDraft,
+          useZashboardTabs: _panelDraft,
         );
         await AppLocaleController.instance.load();
+        await Appearance.restore(prefs);
         if (mounted) {
+          if (remote != null) {
+            _setThemeMode(AppTheme.modeFromPreference(themeMode));
+          }
           ProxlyApp.setBallVisibilityOf(
             context,
             prefs.getBool('show_floating_ball') ?? false,
           );
         }
       } else {
-        await prefs.setString('theme_mode', themeMode);
+        await _saveAppearanceAndPanel(prefs);
         await ConnectionSettingsStore.instance.saveController(
           host: device.host,
           deviceName: deviceName,
@@ -424,6 +525,7 @@ class _SetupWizardPageState extends State<SetupWizardPage>
   }
 
   void _setThemeMode(ThemeMode mode) {
+    if (!mounted) return;
     ProxlyApp.setThemeModeOf(context, mode);
     setState(() => _themeMode = mode);
   }
@@ -462,6 +564,17 @@ class _SetupWizardPageState extends State<SetupWizardPage>
               busy: _importingConfiguration,
               themeMode: _themeMode,
               onThemeModeChanged: _setThemeMode,
+              appearance: _appearanceDraft ?? Appearance.current.value,
+              onAppearanceChanged: _setAppearance,
+              useZashboard: _panelDraft ?? _savedPanel,
+              onPanelChanged: (value) => setState(() => _panelDraft = value),
+              onMoreAppearance: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                    builder: (_) => AppearancePage(
+                          onMode: (mode) async => _setThemeMode(mode),
+                          onAppearance: (style) async => _setAppearance(style),
+                        )),
+              ),
               onBack: _previousStep,
               onNext: _nextStep,
               onImport: _stageConfiguration,
@@ -472,7 +585,7 @@ class _SetupWizardPageState extends State<SetupWizardPage>
               hostController: _hostController,
               controllerPort: _controllerPort,
               backend: _visibleBackend,
-              onChooseBackend: _chooseRouterTool,
+              onBackendChanged: _chooseRouterTool,
               deviceNameController: _deviceNameController,
               hostFocusNode: _hostFocusNode,
               tokenController: _tokenController,
@@ -695,7 +808,7 @@ class _WelcomePage extends StatelessWidget {
     _Highlight(
       asset: 'assets/icons/proxy.svg',
       title: '代理控制',
-      desc: '通过 Zashboard 管理代理节点',
+      desc: '切换代理节点并测试延迟',
     ),
     _Highlight(
       icon: Icons.description_outlined,
@@ -722,7 +835,7 @@ class _ConfigPage extends StatelessWidget {
   final TextEditingController hostController;
   final TextEditingController controllerPort;
   final RouterTool? backend;
-  final VoidCallback onChooseBackend;
+  final ValueChanged<RouterTool> onBackendChanged;
   final TextEditingController deviceNameController;
   final FocusNode hostFocusNode;
   final TextEditingController tokenController;
@@ -741,7 +854,7 @@ class _ConfigPage extends StatelessWidget {
     required this.hostController,
     required this.controllerPort,
     required this.backend,
-    required this.onChooseBackend,
+    required this.onBackendChanged,
     required this.deviceNameController,
     required this.hostFocusNode,
     required this.tokenController,
@@ -763,7 +876,6 @@ class _ConfigPage extends StatelessWidget {
     AppLocaleScope.watch(context);
     final palette = AppPalette.of(context);
     final cardBg = palette.surface;
-    final cardBorder = palette.border;
     final textColor = palette.textPrimary;
 
     return GestureDetector(
@@ -808,7 +920,7 @@ class _ConfigPage extends StatelessWidget {
                             )),
                             const SizedBox(width: 8),
                             AppActionButton(
-                                variant: AppButtonVariant.secondary,
+                                variant: AppButtonVariant.outlined,
                                 onPressed:
                                     testing || recognizing ? null : onDemo,
                                 child: Text(tr('演示数据')))
@@ -816,11 +928,7 @@ class _ConfigPage extends StatelessWidget {
                           const SizedBox(height: 18),
                           Container(
                             key: const ValueKey('setup_connection_card'),
-                            decoration: BoxDecoration(
-                              color: cardBg,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(color: cardBorder, width: 0.5),
-                            ),
+                            decoration: AppControlLayout.group(cardBg),
                             padding: const EdgeInsets.all(16),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -833,29 +941,19 @@ class _ConfigPage extends StatelessWidget {
                                   sshPort: sshPortController,
                                   sshSecret: sshPasswordController,
                                   backend: backend,
-                                  onChooseBackend:
-                                      recognizing ? null : onChooseBackend,
+                                  onBackendChanged: onBackendChanged,
+                                  backendPickerEnabled: !recognizing,
                                   addressFocus: hostFocusNode,
                                   addressError: showHostRequiredError,
                                   fillControllerDefaultsOnBlur: true,
                                   fillSshPortDefaultOnBlur: true,
                                 ),
-                                const SizedBox(height: 16),
-                                AppActionButton(
-                                  variant: AppButtonVariant.secondary,
-                                  loading: testing,
-                                  loadingLabel: tr('测试连接'),
-                                  onPressed: recognizing ? null : onTest,
-                                  child: Text(
-                                    tr('测试连接'),
-                                    textAlign: TextAlign.center,
-                                  ),
+                                ControllerFormActions(
+                                  onTest: recognizing ? null : onTest,
+                                  testing: testing,
+                                  result: testResult,
+                                  success: testSuccess,
                                 ),
-                                if (testResult case final result?)
-                                  ControllerTestFeedback(
-                                    message: result,
-                                    success: testSuccess,
-                                  ),
                               ],
                             ),
                           ),
@@ -896,10 +994,7 @@ class _WizardNavButtons extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     AppLocaleScope.watch(context);
-    final palette = AppPalette.of(context);
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(14),
-    );
+    const shape = AppControlLayout.buttonShape;
     const textStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
 
     return Row(
@@ -908,15 +1003,10 @@ class _WizardNavButtons extends StatelessWidget {
           child: SizedBox(
             height: 52,
             child: AppActionButton(
-              variant: AppButtonVariant.secondary,
+              variant: AppButtonVariant.outlined,
               onPressed: onBack,
-              style: OutlinedButton.styleFrom(
-                side: BorderSide(color: palette.border, width: 0.8),
-                shape: shape,
-                foregroundColor: palette.textPrimary,
-                disabledForegroundColor: palette.textDisabled,
-                textStyle: textStyle,
-              ),
+              style: const ButtonStyle(
+                  textStyle: WidgetStatePropertyAll(textStyle)),
               child: AdaptiveSingleLineText(tr('返回')),
             ),
           ),
@@ -943,6 +1033,11 @@ class _PreferencesPage extends StatelessWidget {
   final bool busy;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
+  final VoidCallback onMoreAppearance;
+  final Appearance appearance;
+  final ValueChanged<Appearance> onAppearanceChanged;
+  final bool useZashboard;
+  final ValueChanged<bool> onPanelChanged;
   final VoidCallback onBack;
   final VoidCallback onNext;
   final Future<void> Function(AppConfiguration) onImport;
@@ -952,6 +1047,11 @@ class _PreferencesPage extends StatelessWidget {
     required this.busy,
     required this.themeMode,
     required this.onThemeModeChanged,
+    required this.onMoreAppearance,
+    required this.appearance,
+    required this.onAppearanceChanged,
+    required this.useZashboard,
+    required this.onPanelChanged,
     required this.onBack,
     required this.onNext,
     required this.onImport,
@@ -991,14 +1091,83 @@ class _PreferencesPage extends StatelessWidget {
                       const SizedBox(height: 16),
                       _PreferenceSection(
                         title: tr('外观模式'),
-                        child: ThemeModeSelector(
-                          mode: themeMode,
-                          isDark: isDark,
-                          lightLabel: tr('浅色'),
-                          darkLabel: tr('深色'),
-                          followSystemLabel: tr('跟随系统'),
-                          onChanged: onThemeModeChanged,
-                          previewBuilder: SetupThemePreview.new,
+                        action: AppActionButton(
+                          variant: AppButtonVariant.text,
+                          onPressed: busy ? null : onMoreAppearance,
+                          child: Text(tr('更多')),
+                        ),
+                        child: Column(
+                          spacing: 4,
+                          children: [
+                            ThemeModeSelector(
+                              mode: themeMode,
+                              isDark: isDark,
+                              lightLabel: tr('浅色'),
+                              darkLabel: tr('深色'),
+                              followSystemLabel: tr('跟随系统'),
+                              onChanged: onThemeModeChanged,
+                              previewBuilder: (mode) => SetupThemePreview(mode,
+                                  appearance: appearance),
+                            ),
+                            Divider(height: 12, color: palette.border),
+                            Row(
+                              children: [
+                                Expanded(
+                                    child: Text(tr('深色使用纯黑背景'),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall)),
+                                Switch(
+                                  value: appearance.black,
+                                  onChanged: busy
+                                      ? null
+                                      : (value) => onAppearanceChanged(
+                                          appearance.copyWith(black: value)),
+                                ),
+                              ],
+                            ),
+                            AppSettingPickerRow(
+                              title: tr('底栏样式'),
+                              picker: AppSelect<bool>(
+                                value: appearance.floating,
+                                options: {false: tr('固定'), true: tr('悬浮')},
+                                tooltip: tr('底栏样式'),
+                                fitLongestOption: true,
+                                compact: true,
+                                onChanged: busy
+                                    ? null
+                                    : (value) => onAppearanceChanged(
+                                        appearance.copyWith(floating: value)),
+                              ),
+                            ),
+                            AppSettingPickerRow(
+                              title: tr('切换动画'),
+                              picker: AppSelect<TabMotion>(
+                                value: appearance.motion,
+                                options: {
+                                  for (final motion in TabMotion.values)
+                                    motion: tr(motion.label)
+                                },
+                                tooltip: tr('切换动画'),
+                                fitLongestOption: true,
+                                compact: true,
+                                onChanged: busy
+                                    ? null
+                                    : (value) => onAppearanceChanged(
+                                        appearance.copyWith(motion: value)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        decoration: AppControlLayout.group(palette.surface),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 8),
+                        child: ProxyPanelSelect(
+                          useZashboard: useZashboard,
+                          onChanged: busy ? null : onPanelChanged,
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -1033,10 +1202,12 @@ class _PreferencesPage extends StatelessWidget {
 
 class _PreferenceSection extends StatelessWidget {
   final String title;
+  final Widget action;
   final Widget child;
 
   const _PreferenceSection({
     required this.title,
+    required this.action,
     required this.child,
   });
 
@@ -1045,28 +1216,24 @@ class _PreferenceSection extends StatelessWidget {
     AppLocaleScope.watch(context);
     final palette = AppPalette.of(context);
     final cardBg = palette.surface;
-    final cardBorder = palette.border;
     final textColor = palette.textPrimary;
 
     return Container(
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: cardBorder, width: 0.5),
-      ),
+      decoration: AppControlLayout.group(cardBg),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: textColor,
-            ),
+          Row(
+            children: [
+              Expanded(
+                  child: Text(title,
+                      style:
+                          AppControlLayout.heading.copyWith(color: textColor))),
+              action,
+            ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 6),
           child,
         ],
       ),

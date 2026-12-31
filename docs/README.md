@@ -6,7 +6,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [使用指南](dashboard.zh-CN.md) | 首次设置、多设备切换、首页自定义、软件适配、YAML 管理和应用更新 |
+| [使用指南](dashboard.zh-CN.md) | 首次设置、外观与面板、规则与日志、多设备管理、YAML 管理和应用更新 |
 | [演示数据](dashboard.zh-CN.md#体验演示数据) | 离线体验 OpenClash、添加真实设备和退出演示 |
 | [备份与恢复](dashboard.zh-CN.md#备份与恢复) | 应用配置导入导出、首次引导恢复和凭据处理 |
 | [iOS 安装](ios-selfsign.zh-CN.md) | iPhone 和 iPad 自签安装、应用内下载 IPA、覆盖更新和续签 |

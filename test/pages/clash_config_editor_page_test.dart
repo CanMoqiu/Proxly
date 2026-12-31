@@ -25,8 +25,8 @@ void main() {
       '/etc/openclash/config/custom.yaml',
     );
     expect(
-      ClashConfigFileService.uploadPathForFileName(' custom.yml '),
-      '/etc/openclash/config/custom.yml',
+      ClashConfigFileService.uploadPathForFileName(' custom.YAML '),
+      '/etc/openclash/config/custom.yaml',
     );
 
     for (final invalid in [
@@ -37,6 +37,10 @@ void main() {
       r'folder\escape.yaml',
       'bad\u0000.yaml',
       'config.txt',
+      'config.yl',
+      'config.yml',
+      '.yaml',
+      'a.yaml.txt',
     ]) {
       expect(
         () => ClashConfigFileService.uploadPathForFileName(invalid),
@@ -50,9 +54,9 @@ void main() {
     expect(
       ClashConfigFileService.renamePathForFileName(
         '/etc/openclash/config/old.yaml',
-        'new.yml',
+        'new.yaml',
       ),
-      '/etc/openclash/config/new.yml',
+      '/etc/openclash/config/new.yaml',
     );
     expect(
       () => ClashConfigFileService.renamePathForFileName(

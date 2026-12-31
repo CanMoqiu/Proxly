@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'app_buttons.dart';
+import 'dashboard/dashboard_button_style.dart';
+import '../core/text/option_label_order.dart';
 import '../l10n/app_locale.dart';
 import '../services/clash_host_validator.dart';
 import '../services/connection_settings_store.dart';
@@ -8,6 +10,9 @@ import '../services/router_tool.dart';
 import '../theme/app_theme.dart';
 import 'adaptive_ui.dart';
 import 'app_popup.dart';
+
+String _backendOptionLabel(RouterTool tool) =>
+    tr(tool == RouterTool.generic ? 'Mihomo / Clash通用配置' : tool.label);
 
 Future<RouterTool?> showControllerBackendPicker(
   BuildContext context,
@@ -24,8 +29,7 @@ Future<RouterTool?> showControllerBackendPicker(
         for (final tool in RouterTool.values)
           AppSheetOption(
             value: tool,
-            label: tr(
-                tool == RouterTool.generic ? 'Mihomo / Clash通用配置' : tool.label),
+            label: _backendOptionLabel(tool),
           ),
       ],
     ),
@@ -42,7 +46,9 @@ class ControllerFormFields extends StatefulWidget {
     required this.sshPort,
     required this.sshSecret,
     required this.backend,
-    required this.onChooseBackend,
+    this.onChooseBackend,
+    this.onBackendChanged,
+    this.backendPickerEnabled = true,
     this.addressFocus,
     this.enabled = true,
     this.addressError = false,
@@ -56,6 +62,8 @@ class ControllerFormFields extends StatefulWidget {
   final TextEditingController name, address, port, secret, sshPort, sshSecret;
   final RouterTool? backend;
   final VoidCallback? onChooseBackend;
+  final ValueChanged<RouterTool>? onBackendChanged;
+  final bool backendPickerEnabled;
   final FocusNode? addressFocus;
   final bool enabled, addressError;
   final Set<TextEditingController> editedFields;
@@ -72,6 +80,49 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
   bool _showSecret = false;
   bool _showSshSecret = false;
 
+  Widget _backendPicker(BuildContext context, RouterTool? backend) {
+    const key = ValueKey('controller_backend_picker');
+    final label = tr(switch (backend) {
+      null => '自动识别',
+      RouterTool.generic => '通用配置',
+      _ => backend.label,
+    });
+    final change = widget.onBackendChanged;
+    if (change != null) {
+      return AppSelect<RouterTool>(
+        key: key,
+        value: backend,
+        triggerLabel: label,
+        options: {
+          for (final tool
+              in sortOptionsByLabel(RouterTool.values, _backendOptionLabel))
+            tool: _backendOptionLabel(tool),
+        },
+        icon: Icons.dns_outlined,
+        tooltip: tr('代理后端'),
+        compact: true,
+        allowReselect: true,
+        onChanged: widget.enabled && widget.backendPickerEnabled
+            ? (tool) {
+                FocusScope.of(context).unfocus();
+                change(tool);
+              }
+            : null,
+      );
+    }
+    return AppSelectionPicker(
+      key: key,
+      label: label,
+      icon: Icons.dns_outlined,
+      tooltip: tr('代理后端'),
+      compact: true,
+      borderColor: widget.backendEdited ? AppPalette.of(context).warning : null,
+      onTap: widget.enabled && widget.backendPickerEnabled
+          ? widget.onChooseBackend
+          : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final backend = widget.backend;
@@ -85,20 +136,7 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: AppSettingPickerRow(
             title: tr('代理后端'),
-            picker: AppSelectionPicker(
-              key: const ValueKey('controller_backend_picker'),
-              label: tr(switch (backend) {
-                null => '自动识别',
-                RouterTool.generic => '通用配置',
-                _ => backend.label,
-              }),
-              icon: Icons.dns_outlined,
-              tooltip: tr('代理后端'),
-              compact: true,
-              borderColor:
-                  widget.backendEdited ? AppPalette.of(context).warning : null,
-              onTap: widget.enabled ? widget.onChooseBackend : null,
-            ),
+            picker: _backendPicker(context, backend),
           ),
         ),
         Column(
@@ -288,6 +326,64 @@ class _ControllerFormFieldsState extends State<ControllerFormFields> {
                 ),
         ),
       ),
+    );
+  }
+}
+
+class ControllerFormActions extends StatelessWidget {
+  const ControllerFormActions({
+    super.key,
+    required this.onTest,
+    required this.testing,
+    required this.result,
+    required this.success,
+    this.onSave,
+    this.saving = false,
+    this.saveEnabled = true,
+  });
+
+  final VoidCallback? onTest;
+  final VoidCallback? onSave;
+  final bool testing;
+  final bool saving;
+  final bool saveEnabled;
+  final String? result;
+  final bool success;
+
+  @override
+  Widget build(BuildContext context) {
+    final testButton = AppActionButton(
+      variant: AppButtonVariant.outlined,
+      loading: testing,
+      loadingLabel: tr('测试连接'),
+      onPressed: saving ? null : onTest,
+      style: DashboardButtonStyle.action,
+      child: AdaptiveSingleLineText(tr('测试连接')),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 16),
+        if (onSave == null)
+          testButton
+        else
+          Row(children: [
+            Expanded(child: testButton),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 2,
+              child: AppActionButton(
+                loading: saving,
+                loadingLabel: tr('保存'),
+                onPressed: testing || !saveEnabled ? null : onSave,
+                style: DashboardButtonStyle.action,
+                child: AdaptiveSingleLineText(tr('保存')),
+              ),
+            ),
+          ]),
+        if (result case final message?)
+          ControllerTestFeedback(message: message, success: success),
+      ],
     );
   }
 }
