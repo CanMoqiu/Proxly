@@ -7,8 +7,13 @@ class ClashHostValidator {
   static const defaultPort = 9090;
 
   static String? validationError(String raw) {
-    final host = hostOnly(raw);
-    if (host.isEmpty) return tr('请填写 Clash 控制器地址');
+    if (raw.trim().toLowerCase().startsWith('https://')) {
+      return tr('暂不支持 HTTPS，请确认控制器的局域网 HTTP 地址');
+    }
+    if (raw.trim().isEmpty) return tr('请填写 Clash 控制器地址');
+    final endpoint = parseEndpoint(raw);
+    if (endpoint == null) return tr('控制器地址或端口无效');
+    final host = endpoint.hostname.toLowerCase();
     if (!_isLocalOrPrivateHost(host)) {
       return tr('Clash 地址仅支持本机、局域网或本地域名');
     }
@@ -17,47 +22,53 @@ class ClashHostValidator {
 
   static String normalizeAddress(String raw) {
     final value = raw.trim();
-    if (value.isEmpty) return '';
-    if (value.startsWith('http://') || value.startsWith('https://')) {
-      final uri = Uri.tryParse(value);
-      final host = uri?.host ?? '';
-      if (host.isEmpty) return value;
-      if (uri?.hasPort == true) return _formatHostPort(host, uri!.port);
-      return host;
-    }
-    return value.split('/').first;
+    if (value.toLowerCase().startsWith('https://')) return value;
+    return _authority(value);
   }
 
-  static ClashControllerEndpoint? parseEndpoint(
-    String raw, {
-    int defaultPort = ClashHostValidator.defaultPort,
-  }) {
-    final value = normalizeAddress(raw);
-    if (value.isEmpty) return null;
+  // Parse the literal authority before Uri can discard an explicit :80.
+  static String _authority(String raw) {
+    final address =
+        raw.trim().replaceFirst(RegExp(r'^http://', caseSensitive: false), '');
+    return address.split(RegExp(r'[/?#]')).first;
+  }
 
-    var hostname = value;
-    var port = defaultPort;
-
+  static ClashControllerEndpoint? parseEndpoint(String raw,
+      {int defaultPort = ClashHostValidator.defaultPort}) {
+    final value = _authority(raw);
+    if (value.isEmpty || RegExp(r'[\s@\\]').hasMatch(value)) return null;
+    var host = value;
+    String? explicit;
     if (value.startsWith('[')) {
       final end = value.indexOf(']');
-      if (end <= 0) return null;
-      hostname = value.substring(1, end);
-      final rest = value.substring(end + 1);
-      if (rest.startsWith(':')) {
-        port = int.tryParse(rest.substring(1)) ?? defaultPort;
+      if (end < 2) return null;
+      host = value.substring(1, end);
+      if (!host.contains(':')) return null;
+      final tail = value.substring(end + 1);
+      if (tail.isNotEmpty) {
+        if (!tail.startsWith(':')) return null;
+        explicit = tail.substring(1);
       }
-    } else {
-      final firstColon = value.indexOf(':');
-      final lastColon = value.lastIndexOf(':');
-      if (firstColon > 0 && firstColon == lastColon) {
-        hostname = value.substring(0, firstColon);
-        port = int.tryParse(value.substring(firstColon + 1)) ?? defaultPort;
+    } else if (value.contains(':') &&
+        value.indexOf(':') == value.lastIndexOf(':')) {
+      final split = value.indexOf(':');
+      host = value.substring(0, split);
+      explicit = value.substring(split + 1);
+    }
+    if (host.isEmpty || host.contains('[') || host.contains(']')) return null;
+    if (host.contains(':')) {
+      try {
+        Uri.parseIPv6Address(host);
+      } on FormatException {
+        return null;
       }
     }
-
-    hostname = hostname.trim();
-    if (hostname.isEmpty) return null;
-    return ClashControllerEndpoint(hostname: hostname, port: port);
+    if (explicit != null && !RegExp(r'^[0-9]+$').hasMatch(explicit)) {
+      return null;
+    }
+    final port = explicit == null ? defaultPort : int.tryParse(explicit);
+    if (port == null || port < 1 || port > 65535) return null;
+    return ClashControllerEndpoint(hostname: host, port: port);
   }
 
   static ({String address, String? error}) connectionEndpoint(
@@ -89,23 +100,7 @@ class ClashHostValidator {
   }
 
   static String hostOnly(String raw) {
-    var value = raw.trim();
-    if (value.isEmpty) return '';
-    if (value.startsWith('http://') || value.startsWith('https://')) {
-      final uri = Uri.tryParse(value);
-      value = uri?.host ?? value;
-    } else {
-      value = value.split('/').first;
-    }
-    if (value.startsWith('[')) {
-      final end = value.indexOf(']');
-      if (end > 0) return value.substring(1, end).toLowerCase();
-    }
-    final portIndex = value.lastIndexOf(':');
-    if (portIndex > 0 && value.indexOf(':') == portIndex) {
-      value = value.substring(0, portIndex);
-    }
-    return value.toLowerCase();
+    return parseEndpoint(raw)?.hostname.toLowerCase() ?? '';
   }
 
   static String _formatHostPort(String host, int port) {

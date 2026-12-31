@@ -33,7 +33,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: proxly-${{ inputs.platform }}-${{ inputs.ref }}
@@ -41,6 +41,8 @@ concurrency:
 
 jobs:
   android:
+    outputs:
+      source: ${{ steps.source.outputs.sha }}
     name: Android 打包 / Android build
     if: inputs.platform != 'ios'
     runs-on: ubuntu-24.04
@@ -57,6 +59,8 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: 核对私有草稿 / Verify private draft
         if: inputs.draft_release_tag != ''
         env:
@@ -210,14 +214,7 @@ jobs:
       - name: 清理签名材料 / Remove signing material
         if: always()
         run: rm -f -- android/key.properties "$RUNNER_TEMP/proxly-release.p12"
-      - name: 上传 Android 到私有草稿 / Upload Android to private draft
-        if: inputs.draft_release_tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DRAFT_RELEASE_TAG: ${{ inputs.draft_release_tag }}
-        run: python3 scripts/upload_draft_build.py android
       - name: 保存 Android 安装包 / Save Android APK
-        if: inputs.draft_release_tag == ''
         uses: actions/upload-artifact@v4
         with:
           name: proxly-android-${{ inputs.android_build_type }}-${{ github.run_number }}
@@ -233,6 +230,8 @@ jobs:
           path: build-logs/
           retention-days: 14
   build:
+    outputs:
+      source: ${{ steps.source.outputs.sha }}
     name: iOS 打包 / iOS build
     if: inputs.platform != 'android'
     runs-on: macos-26
@@ -250,6 +249,8 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: 核对私有草稿 / Verify private draft
         if: inputs.draft_release_tag != ''
         env:
@@ -296,14 +297,7 @@ jobs:
           git diff --exit-code -- ios/Podfile.lock
       - name: 核验并打包 IPA / Validate and package IPA
         run: python3 scripts/package_ios.py
-      - name: 上传 iOS 到私有草稿 / Upload iOS to private draft
-        if: inputs.draft_release_tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DRAFT_RELEASE_TAG: ${{ inputs.draft_release_tag }}
-        run: python3 scripts/upload_draft_build.py ios
       - name: 保存 iOS 安装包 / Save iOS package
-        if: inputs.draft_release_tag == ''
         uses: actions/upload-artifact@v4
         with:
           name: proxly-ios-unsigned-${{ github.run_number }}
@@ -320,3 +314,45 @@ jobs:
             build-logs/
             ios/Podfile.lock
           retention-days: 14
+
+  deliver-android:
+    needs: android
+    if: inputs.draft_release_tag != '' && github.event.repository.private
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.android.outputs.source }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: proxly-android-${{ inputs.android_build_type }}-${{ github.run_number }}
+          path: dist/android
+      - name: Upload verified android packages to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_RELEASE_TAG: ${{ inputs.draft_release_tag }}
+        run: python3 scripts/upload_draft_build.py android
+
+  deliver-ios:
+    needs: build
+    if: inputs.draft_release_tag != '' && github.event.repository.private
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.source }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: proxly-ios-unsigned-${{ github.run_number }}
+          path: dist/ios
+      - name: Upload verified ios packages to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_RELEASE_TAG: ${{ inputs.draft_release_tag }}
+        run: python3 scripts/upload_draft_build.py ios

@@ -13,6 +13,30 @@ void main() {
   setUp(() => HttpOverrides.global = null);
   tearDown(() => HttpOverrides.global = testHttpOverride);
 
+  test('each panel reuses its origin and replaces occupied ports', () async {
+    SharedPreferences.setMockInitialValues({});
+    final ports = <int>{};
+    for (final origin in PanelOrigin.values) {
+      final first = await origin.bind();
+      final port = first.port;
+      expect(ports.add(port), isTrue);
+      await first.close(force: true);
+      final second = await origin.bind();
+      expect(second.port, port);
+      final fallback = await origin.bind();
+      expect(fallback.port, isNot(port));
+      final replacement = fallback.port;
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getStringList('panel_previous_ports_${origin.name}'),
+          [port.toString()]);
+      await second.close(force: true);
+      await fallback.close(force: true);
+      final next = await origin.bind();
+      expect(next.port, replacement);
+      await next.close(force: true);
+    }
+  });
+
   test('bundled and downloaded panels serve the same app-owned flag font',
       () async {
     final root = await Directory.systemTemp.createTemp('proxly-font-test-');

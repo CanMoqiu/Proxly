@@ -1,3 +1,4 @@
+import '../features/web_panel/panel_recovery.dart';
 import '../l10n/app_locale.dart';
 import 'dart:async';
 import 'dart:io';
@@ -36,62 +37,45 @@ class ConnectionsPage extends StatefulWidget {
 }
 
 class _ConnectionsPageState extends State<ConnectionsPage>
-    with WidgetsBindingObserver {
-  final _panelLoad = PanelLoadMonitor();
+    with WidgetsBindingObserver, PanelRecovery<ConnectionsPage> {
+  @override
+  final panelLoad = PanelLoadMonitor();
   bool _tablet = false;
   final _resumeState = WebPanelResumeState();
   Future<void>? _restarting;
-  bool _needsRecovery = false;
-  bool _resumePending = false;
-  Future<void>? _resuming;
 
   void _handlePanelLoad() {
     if (mounted) {
-      setState(() => _webViewReady = _panelLoad.ready);
-      if (_panelLoad.ready || _panelLoad.error != null) {
+      setState(() => panelReady = panelLoad.ready);
+      if (panelLoad.ready || panelLoad.error != null) {
         widget.onSettled?.call();
       }
     }
   }
 
-  Future<void> _recoverPanel() async {
-    if (ControllerConnectionState.instance.phase ==
-        ControllerConnectionPhase.restarting) {
-      return;
-    }
-    try {
-      await _restartLocalServer();
-      if (mounted &&
-          _controllerBridge?.isCurrentConnection == false &&
-          ControllerConnectionState.instance.phase !=
-              ControllerConnectionPhase.restarting) {
-        await _restartLocalServer();
-      }
-    } catch (_) {
-      // The load monitor presents the failure and a retry button.
-    }
-  }
-
   AssetHttpServer? _assetServer;
   FileHttpServer? _fileServer;
-  WebPanelControllerBridge? _controllerBridge;
+  @override
+  WebPanelControllerBridge? panelBridge;
   int _serverGeneration = 0;
   int _serverPort = 0;
   bool _serverStarted = false;
   String _targetUrl = '';
-  InAppWebViewController? _webViewController;
+  @override
+  InAppWebViewController? panelController;
 
   // Plugin callbacks can wrap the same native controller in different Dart
   // objects. Compare their shared platform controller to reject stale views.
   bool _isCurrentController(InAppWebViewController controller) =>
       _currentDevice &&
-      identical(controller.platform, _webViewController?.platform);
+      identical(controller.platform, panelController?.platform);
   UserScript? _connectionUserScript;
   UserScript? _restoreUserScript;
   UserScript? _themeUserScript;
   bool _isDark = false;
   String _panelLanguage = '';
-  bool _webViewReady = false;
+  @override
+  bool panelReady = false;
   bool _coreSettingsImportInProgress = false;
 
   late final int _deviceGeneration;
@@ -191,12 +175,12 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   }
 
   Future<void> _restoreConnectionStateInPage() async {
-    final bridge = _controllerBridge;
-    if (_webViewController == null || bridge == null || _serverPort == 0) {
+    final bridge = panelBridge;
+    if (panelController == null || bridge == null || _serverPort == 0) {
       return;
     }
 
-    await _webViewController!.evaluateJavascript(
+    await panelController!.evaluateJavascript(
       source: WebPanelAuthScript.build(
         hostname: '127.0.0.1',
         port: _serverPort.toString(),
@@ -262,12 +246,12 @@ class _ConnectionsPageState extends State<ConnectionsPage>
     _themeUserScript = _buildThemeUserScript(_isDark);
     if (rebuild && changed && mounted) setState(() {});
 
-    if (_webViewController == null) return;
+    if (panelController == null) return;
     await _reapplyUserScripts();
     await _syncTheme(_isDark);
-    if (languageChanged && _webViewReady) {
-      if (mounted) setState(() => _webViewReady = false);
-      await _webViewController!.reload();
+    if (languageChanged && panelReady) {
+      if (mounted) setState(() => panelReady = false);
+      await panelController!.reload();
       return;
     }
     await _ensureConnectionsRoute();
@@ -280,7 +264,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
     final store = ConnectionSettingsStore.instance;
     _deviceId = store.activeDevice?.id;
     _deviceGeneration = store.deviceGeneration;
-    _panelLoad.addListener(_handlePanelLoad);
+    panelLoad.addListener(_handlePanelLoad);
     WidgetsBinding.instance.addObserver(this);
     WebPanelSync.instance.registerConnections(
       owner: this,
@@ -310,11 +294,11 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   }
 
   Future<void> _startLocalServer() async {
-    _panelLoad.begin();
+    panelLoad.begin();
     try {
       await _startLocalServerImpl();
     } catch (_) {
-      if (mounted) _panelLoad.fail('面板启动失败，请重试');
+      if (mounted) panelLoad.fail('面板启动失败，请重试');
     }
   }
 
@@ -332,7 +316,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
     final endpoint = ClashHostValidator.parseEndpoint(settings.host);
     if (!mounted || generation != _serverGeneration) return;
     if (endpoint == null) {
-      _panelLoad.fail('请先在设置页填写 Clash 地址');
+      panelLoad.fail('请先在设置页填写 Clash 地址');
       return;
     }
     final bridge = WebPanelControllerBridge(
@@ -353,7 +337,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
           downloadedPath,
           controllerBridge: bridge,
         );
-        await fileServer.start();
+        await fileServer.start(origin: PanelOrigin.connections);
         serverPort = fileServer.port;
       } else {
         // Use an isolated origin so this WebView cannot mutate ProxyPage state.
@@ -361,7 +345,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
           WebPanelService.builtinAssetPath,
           controllerBridge: bridge,
         );
-        await assetServer.start();
+        await assetServer.start(origin: PanelOrigin.connections);
         serverPort = assetServer.port;
       }
       await StartupCacheMaintenance.instance.prepareWebView();
@@ -380,7 +364,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
 
     _assetServer = assetServer;
     _fileServer = fileServer;
-    _controllerBridge = bridge;
+    panelBridge = bridge;
     _serverPort = serverPort;
 
     final clashQuery = Uri(
@@ -417,8 +401,8 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   @override
   void dispose() {
     _serverGeneration++;
-    _panelLoad.removeListener(_handlePanelLoad);
-    _panelLoad.dispose();
+    panelLoad.removeListener(_handlePanelLoad);
+    panelLoad.dispose();
     WidgetsBinding.instance.removeObserver(this);
     WebPanelSync.instance.unregisterConnections(owner: this);
     WebPanelSync.instance.unregisterWebView(this);
@@ -432,7 +416,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   void _handleConnectionSettingsChanged() {
     if (!_currentDevice) {
       _serverGeneration++;
-      _webViewController = null;
+      panelController = null;
       _assetServer?.close();
       _fileServer?.close();
       return;
@@ -440,70 +424,71 @@ class _ConnectionsPageState extends State<ConnectionsPage>
     final change = ConnectionSettingsStore.instance.lastChange;
     if (change == ConnectionSettingsChange.controller ||
         change == ConnectionSettingsChange.reset) {
-      unawaited(_recoverPanel());
+      unawaited(recoverPanel());
     }
   }
 
   Future<void> _activatePanelUpdate() async {
     if (WebPanelSync.instance.connectionsTabActive) {
-      await _restartLocalServer();
+      await restartLocalServer();
       return;
     }
     // Hidden WKWebViews may suspend JavaScript indefinitely. Retire the old
     // origin now and activate the installed resources when this page is shown.
     _serverGeneration++;
-    _webViewController = null;
-    _needsRecovery = true;
+    panelController = null;
+    needsRecovery = true;
     await _assetServer?.close();
     await _fileServer?.close();
     _assetServer = null;
     _fileServer = null;
-    _controllerBridge = null;
+    panelBridge = null;
     if (mounted) {
       setState(() {
         _serverStarted = false;
-        _webViewReady = false;
+        panelReady = false;
         _targetUrl = '';
       });
     }
   }
 
-  Future<void> _restartLocalServer() {
+  @override
+  Future<void> restartLocalServer() {
     return _restarting ??=
         _restartAndWait().whenComplete(() => _restarting = null);
   }
 
   Future<void> _restartAndWait() async {
-    _needsRecovery = false;
+    needsRecovery = false;
     _serverGeneration++;
-    _webViewController = null;
+    panelController = null;
     await _assetServer?.close();
     await _fileServer?.close();
     _assetServer = null;
     _fileServer = null;
-    _controllerBridge = null;
+    panelBridge = null;
     _serverPort = 0;
     if (mounted) {
       setState(() {
         _serverStarted = false;
-        _webViewReady = false;
+        panelReady = false;
         _targetUrl = '';
       });
       await _startLocalServer();
-      await _panelLoad.waitUntilReady();
+      await panelLoad.waitUntilReady();
     }
   }
 
   Future<void> _reloadAfterImportedSettings() async {
-    if (!mounted || _webViewController == null) return;
+    if (!mounted || panelController == null) return;
     await _buildRestoreScript();
     await _reapplyUserScripts();
-    _panelLoad.begin();
-    await _webViewController!.reload();
+    panelLoad.begin();
+    await panelController!.reload();
   }
 
   Future<bool> _consumeCoreSettingsImport() async {
-    final controller = _webViewController;
+    final controller = panelController;
     if (controller == null || _coreSettingsImportInProgress) return false;
     _coreSettingsImportInProgress = true;
     try {
@@ -519,7 +504,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
             deviceId: _deviceId,
             expectedGeneration: _deviceId == null ? null : _deviceGeneration);
       } catch (error) {
-        debugPrint('[ConnectionsPage] 核心设置导入失败: $error');
+        debugPrint('[ConnectionsPage] 核心设置导入失败: ${error.runtimeType}');
       }
       await WebPanelSync.instance.reloadAllWebViews();
       return true;
@@ -537,11 +522,11 @@ class _ConnectionsPageState extends State<ConnectionsPage>
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      _resumePending = true;
+      resumePending = true;
     }
     if (state == AppLifecycleState.resumed &&
         WebPanelSync.instance.connectionsTabActive) {
-      unawaited(_resumePanel());
+      unawaited(resumePanel());
     }
   }
 
@@ -549,53 +534,20 @@ class _ConnectionsPageState extends State<ConnectionsPage>
     // Drop the stale native view before awaiting storage or server cleanup.
     // Reuse saved preferences; suspended JavaScript may never return.
     _serverGeneration++;
-    _webViewController = null;
-    _needsRecovery = true;
+    panelController = null;
+    needsRecovery = true;
     if (mounted) setState(() => _serverStarted = false);
-    _panelLoad.suspend();
-  }
-
-  Future<void> _resumePanel() => _resuming ??= (() async {
-        try {
-          await _checkResumedPanel();
-        } finally {
-          _resuming = null;
-        }
-      })();
-
-  Future<void> _checkResumedPanel() async {
-    if (!_resumePending && !_needsRecovery) return;
-    _resumePending = false;
-    final controller = _webViewController;
-    final bridge = _controllerBridge;
-    if (_panelLoad.error == null &&
-        _webViewReady &&
-        controller != null &&
-        bridge != null &&
-        bridge.isCurrentConnection) {
-      final healthy =
-          await WebPanelPageProbe.canResume(controller, bridge.secondaryPath);
-      if (!mounted ||
-          controller != _webViewController ||
-          bridge != _controllerBridge) {
-        return;
-      }
-      if (healthy) {
-        _needsRecovery = false;
-        return;
-      }
-    }
-    if (mounted) await _recoverPanel();
+    panelLoad.suspend();
   }
 
   Future<void> _reloadWebView() async {
-    if (_resumePending || _resuming != null) await _resumePanel();
+    if (resumePending || resuming) await resumePanel();
     if (!mounted) return;
-    if (_needsRecovery || _panelLoad.error != null) {
-      await _recoverPanel();
+    if (needsRecovery || panelLoad.error != null) {
+      await recoverPanel();
       return;
     }
-    if (_webViewController == null || !mounted) return;
+    if (panelController == null || !mounted) return;
     await _buildRestoreScript();
     await _reapplyUserScripts();
     await _restoreLocalStorageInPage();
@@ -665,42 +617,41 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   }
 
   Future<void> _reapplyUserScripts() async {
-    if (_webViewController == null) return;
-    await _webViewController!.removeAllUserScripts();
-    await _webViewController!.addUserScript(userScript: _noSwScript);
-    await _webViewController!.addUserScript(
+    if (panelController == null) return;
+    await panelController!.removeAllUserScripts();
+    await panelController!.addUserScript(userScript: _noSwScript);
+    await panelController!.addUserScript(
       userScript: _coreSettingsSyncScript,
     );
-    await _webViewController!.addUserScript(userScript: _hideUntilReadyScript);
-    await _webViewController!.addUserScript(
+    await panelController!.addUserScript(userScript: _hideUntilReadyScript);
+    await panelController!.addUserScript(
       userScript: _authStateCleanupScript,
     );
     if (_restoreUserScript != null) {
-      await _webViewController!.addUserScript(userScript: _restoreUserScript!);
+      await panelController!.addUserScript(userScript: _restoreUserScript!);
     }
-    await _webViewController!.addUserScript(userScript: _nativeScrollScript);
+    await panelController!.addUserScript(userScript: _nativeScrollScript);
     if (_tablet) {
-      await _webViewController!.addUserScript(userScript: _tabletLayoutScript);
+      await panelController!.addUserScript(userScript: _tabletLayoutScript);
     }
     if (_connectionUserScript != null) {
-      await _webViewController!.addUserScript(
+      await panelController!.addUserScript(
         userScript: _connectionUserScript!,
       );
     }
     if (_connectionViewScript != null) {
-      await _webViewController!
-          .addUserScript(userScript: _connectionViewScript!);
+      await panelController!.addUserScript(userScript: _connectionViewScript!);
     }
     if (!_tablet) {
-      await _webViewController!.addUserScript(userScript: _mobileModeScript);
+      await panelController!.addUserScript(userScript: _mobileModeScript);
     }
     if (_themeUserScript != null) {
-      await _webViewController!.addUserScript(userScript: _themeUserScript!);
+      await panelController!.addUserScript(userScript: _themeUserScript!);
     }
     if (Platform.isIOS) {
-      await _webViewController!.addUserScript(userScript: _flagFontScript);
+      await panelController!.addUserScript(userScript: _flagFontScript);
     }
-    await _webViewController!.addUserScript(
+    await panelController!.addUserScript(
       userScript: _docklessLayoutScript,
     );
   }
@@ -741,12 +692,12 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   );
 
   Future<void> _syncTheme(bool isDark) async {
-    if (_webViewController == null) return;
-    await _webViewController!.evaluateJavascript(
+    if (panelController == null) return;
+    await panelController!.evaluateJavascript(
       source: WebPanelScroll.buildScript(),
     );
     final language = AppLocaleController.instance.zashboardLanguage;
-    await _webViewController!.evaluateJavascript(
+    await panelController!.evaluateJavascript(
       source: WebPanelAppearanceScript.build(
         isDark: isDark,
         language: language,
@@ -756,7 +707,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   }
 
   Future<void> _ensureConnectionsRoute() async {
-    await _webViewController?.evaluateJavascript(
+    await panelController?.evaluateJavascript(
       source: r"""
       (function(){try{
         if (window.location.hash !== '#/connections') {
@@ -768,7 +719,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   }
 
   Future<void> _restoreLocalStorageInPage() async {
-    if (_webViewController == null) return;
+    if (panelController == null) return;
     final prefs = await SharedPreferences.getInstance();
     var raw = prefs.getString(_prefLocalStorage);
     String? encodedPrefs;
@@ -783,7 +734,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
       }
       final encodedLiteral =
           encodedPrefs == null ? 'null' : jsonEncode(encodedPrefs);
-      await _webViewController!.evaluateJavascript(
+      await panelController!.evaluateJavascript(
         source: """
       (function(){try{
         const encodedPrefs = $encodedLiteral;
@@ -849,7 +800,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
       """,
       );
     } catch (e) {
-      debugPrint('[ConnectionsPage] 恢复 localStorage 失败: $e');
+      debugPrint('[ConnectionsPage] 恢复 localStorage 失败: ${e.runtimeType}');
     }
   }
 
@@ -858,11 +809,11 @@ class _ConnectionsPageState extends State<ConnectionsPage>
       tablet: _tablet,
       deviceId: _deviceId,
     );
-    await _webViewController?.evaluateJavascript(
+    await panelController?.evaluateJavascript(
       source: ConnectionPanelPreferences.script(content, tablet: _tablet),
     );
     final revealLiteral = reveal ? 'true' : 'false';
-    await _webViewController?.evaluateJavascript(
+    await panelController?.evaluateJavascript(
       source: """
       (async function() {
         if ($revealLiteral) {
@@ -940,7 +891,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
                     : NavigationActionPolicy.CANCEL;
               },
               onWebViewCreated: (c) async {
-                _webViewController = c;
+                panelController = c;
                 ConnectionPanelPreferences.instance.bind(
                   c,
                   tablet: _tablet,
@@ -956,30 +907,30 @@ class _ConnectionsPageState extends State<ConnectionsPage>
                 _retireSuspendedPage();
                 if (_resumeState.foreground &&
                     WebPanelSync.instance.connectionsTabActive) {
-                  unawaited(_recoverPanel());
+                  unawaited(recoverPanel());
                 }
               },
               onReceivedError: (controller, request, error) {
                 if (_isCurrentController(controller) &&
                     request.isForMainFrame == true) {
-                  _panelLoad.fail('面板加载失败 (${error.type})，请重试');
+                  panelLoad.fail('面板加载失败 (${error.type})，请重试');
                 }
               },
               onReceivedHttpError: (controller, request, response) {
                 if (_isCurrentController(controller) &&
                     request.isForMainFrame == true) {
-                  _panelLoad.fail('面板加载失败 (HTTP ${response.statusCode})，请重试');
+                  panelLoad.fail('面板加载失败 (HTTP ${response.statusCode})，请重试');
                 }
               },
               onLoadStart: (controller, url) {
                 if (_isCurrentController(controller)) {
-                  _panelLoad.navigationStarted();
+                  panelLoad.navigationStarted();
                 }
               },
               onLoadStop: (controller, url) async {
                 if (!_isCurrentController(controller) ||
                     !mounted ||
-                    _panelLoad.error != null) {
+                    panelLoad.error != null) {
                   return;
                 }
                 try {
@@ -990,21 +941,21 @@ class _ConnectionsPageState extends State<ConnectionsPage>
                   await _ensureConnectionsRoute();
                   if (mounted &&
                       _isCurrentController(controller) &&
-                      _panelLoad.error == null) {
+                      panelLoad.error == null) {
                     await WebPanelPageProbe.waitUntilReady(
                       controller,
-                      _controllerBridge!.secondaryPath,
+                      panelBridge!.secondaryPath,
                     );
                     if (!mounted ||
                         !_isCurrentController(controller) ||
-                        _panelLoad.error != null) {
+                        panelLoad.error != null) {
                       return;
                     }
-                    _panelLoad.succeed();
+                    panelLoad.succeed();
                   }
                 } catch (error) {
                   if (mounted && _isCurrentController(controller)) {
-                    _panelLoad.fail(error is StateError
+                    panelLoad.fail(error is StateError
                         ? error.message.toString()
                         : '面板初始化失败，请重试');
                   }
@@ -1014,23 +965,23 @@ class _ConnectionsPageState extends State<ConnectionsPage>
           Positioned.fill(
             child: PanelConnectionGate(
               isActive: () => WebPanelSync.instance.connectionsTabActive,
-              onRetry: _recoverPanel,
-              onUnavailable: () => _needsRecovery = true,
+              onRetry: recoverPanel,
+              onUnavailable: () => needsRecovery = true,
               child: IgnorePointer(
-                ignoring: _webViewReady,
+                ignoring: panelReady,
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 260),
                   switchInCurve: Curves.easeOut,
                   switchOutCurve: Curves.easeOut,
-                  child: _webViewReady
+                  child: panelReady
                       ? const SizedBox.shrink(
                           key: ValueKey('connections_panel_ready'))
-                      : _panelLoad.error != null
+                      : panelLoad.error != null
                           ? PanelErrorView(
-                              message: _panelLoad.error!,
+                              message: panelLoad.error!,
                               isActive: () =>
                                   WebPanelSync.instance.connectionsTabActive,
-                              onRetry: _recoverPanel)
+                              onRetry: recoverPanel)
                           : _LoadingOverlay(isDark: _isDark, bgColor: bgColor),
                 ),
               ),

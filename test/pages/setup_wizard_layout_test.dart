@@ -1,3 +1,4 @@
+import 'package:proxly/features/app_configuration/app_configuration.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
@@ -5,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter/services.dart';
 import 'package:proxly/app_navigator.dart';
+import 'package:proxly/features/appearance/appearance_page.dart';
+import 'package:proxly/main.dart';
+import 'package:proxly/widgets/app_buttons.dart';
 import 'package:proxly/features/onboarding/setup_theme_preview.dart';
 import 'package:proxly/services/connection_settings_store.dart';
 import 'package:proxly/services/optional_settings_visibility.dart';
@@ -14,8 +18,11 @@ import 'package:proxly/services/ssh_host_trust_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxly/l10n/app_locale.dart';
 import 'package:proxly/pages/setup_wizard_page.dart';
+import 'package:proxly/pages/device_management_page.dart';
 import 'package:proxly/pages/settings_page.dart';
 import 'package:proxly/theme/app_theme.dart';
+import 'package:proxly/theme/appearance.dart';
+import 'package:proxly/services/connection_panel_preferences.dart';
 import 'package:proxly/widgets/adaptive_ui.dart';
 import 'package:proxly/widgets/controller_form_fields.dart';
 import 'package:proxly/widgets/keyboard_focus_reveal.dart';
@@ -131,7 +138,7 @@ void main() {
       for (final (index, name) in ['terms', 'disclaimer', 'privacy'].indexed) {
         final link = find.widgetWithText(TextButton, labels[index]);
         final linkStyle = tester.widget<TextButton>(link).style!;
-        expect(linkStyle.splashFactory, NoSplash.splashFactory);
+        expect(linkStyle.splashFactory, isA<AppRippleFactory>());
         expect(linkStyle.overlayColor!.resolve({WidgetState.pressed}),
             Colors.transparent);
         expect(linkStyle.foregroundColor!.resolve({}), AppTheme.darkPrimary);
@@ -160,6 +167,8 @@ void main() {
       'automatic_update_check_enabled': false,
     });
     await AppLocaleController.instance.load();
+    final previousAppearance = Appearance.current.value;
+    addTearDown(() => Appearance.current.value = previousAppearance);
     const channel =
         MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -178,6 +187,7 @@ void main() {
       'preferences': {
         'theme_mode': 'dark',
         'connections_tab_mode': 'native',
+        ConnectionPanelPreferences.useZashboardTabsKey: true,
         OptionalSettingsVisibility.preferenceKey: true,
       },
       'devices': [
@@ -204,6 +214,7 @@ void main() {
             theme: AppTheme.light(),
             home: SetupWizardPage(detectionService: detector))));
     await _acceptAndStartSetup(tester);
+    await tester.ensureVisible(find.text('Import app configuration'));
     await tester.tap(find.text('Import app configuration'));
     await tester.pumpAndSettle();
     final importInDialog = find.descendant(
@@ -221,7 +232,28 @@ void main() {
     expect(prefs.get('theme_mode'), isNull);
     expect(await store.loadDevices(), isEmpty);
     expect(secrets, isEmpty);
-    await tester.tap(find.byKey(const ValueKey('theme_mode_light')));
+    const key = ConnectionPanelPreferences.useZashboardTabsKey;
+    final panel = find.byTooltip(tr('代理与连接面板'));
+    expect(find.descendant(of: panel, matching: find.text('Zashboard')),
+        findsOneWidget);
+    expect(prefs.get(key), isNull);
+    await tester.ensureVisible(panel);
+    await tester.tap(panel);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, tr('原生')));
+    await tester.pumpAndSettle();
+    expect(prefs.get(key), isNull);
+
+    final motion = find.byTooltip(tr('切换动画'));
+    await tester.ensureVisible(motion);
+    await tester.tap(motion);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, tr('滑动')));
+    await tester.pumpAndSettle();
+    expect(prefs.get(Appearance.preferenceKey), isNull);
+    final light = find.byKey(const ValueKey('theme_mode_light'));
+    await tester.ensureVisible(light);
+    await tester.tap(light);
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
 
@@ -245,6 +277,9 @@ void main() {
     expect((await store.loadDevice(devices.first.id)).token, 'new-secret');
     expect((await store.loadDevice(devices.last.id)).token, isEmpty);
     expect(prefs.getString('theme_mode'), 'light');
+    expect(prefs.getBool(key), isFalse);
+    expect(Appearance.decode(prefs.get(Appearance.preferenceKey)).motion,
+        TabMotion.slide);
     expect(prefs.getString('connections_tab_mode'), isNull);
     expect(OptionalSettingsVisibility.read(prefs), isTrue);
     await tester.pumpWidget(const SizedBox());
@@ -264,27 +299,34 @@ void main() {
             theme: AppTheme.light(), home: const SetupWizardPage())));
     final language = find.byType(AppLanguagePicker);
     expect(
-        find.descendant(of: language, matching: find.byType(AppPickerChevron)),
+        find.descendant(
+            of: language, matching: find.byIcon(Icons.unfold_more_rounded)),
         findsOneWidget);
     expect(tester.getRect(language).right,
         closeTo(tester.getRect(find.byType(PageView)).right - 32, 0.01));
     await _acceptAndStartSetup(tester);
     expect(find.text('Preferences'), findsOneWidget);
+    AppActionButton action(String label) =>
+        tester.widget<AppActionButton>(find.ancestor(
+            of: find.text(label), matching: find.byType(AppActionButton)));
+    expect(action('Back').variant, AppButtonVariant.outlined);
     expect(tester.getTopLeft(find.text('Appearance')).dy,
         lessThan(tester.getTopLeft(find.text('Import app configuration')).dy));
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.byType(DropdownButtonFormField<RouterTool>), findsNothing);
     expect(find.text('Identify proxy software and core'), findsNothing);
+    expect(action('Demo').variant, AppButtonVariant.outlined);
     final selector = find.byKey(const ValueKey('controller_backend_picker'));
-    expect(tester.widget(selector), isA<AppSelectionPicker>());
+    expect(tester.widget(selector), isA<AppSelect<RouterTool>>());
     expect(
-      find.descendant(of: selector, matching: find.byType(AppPickerChevron)),
+      find.descendant(
+          of: selector, matching: find.byIcon(Icons.unfold_more_rounded)),
       findsOneWidget,
     );
     await tester.tap(find.text('Proxy backend'));
     await tester.pumpAndSettle();
-    expect(find.byType(AppOptionsSheet<RouterTool>), findsNothing);
+    expect(find.byType(MenuItemButton), findsNothing);
     final backendValue = find.text('Detect automatically');
     expect(backendValue, findsOneWidget);
     expect(tester.getRect(find.text('Proxy backend')).right,
@@ -321,10 +363,11 @@ void main() {
     await tester.ensureVisible(selector);
     await tester.tap(selector);
     await tester.pumpAndSettle();
-    final options = tester.widget<AppOptionsSheet<RouterTool>>(
-        find.byType(AppOptionsSheet<RouterTool>));
-    expect(options.selectedValue, isNull);
-    expect(options.options.map((option) => option.value), RouterTool.values);
+    final options = tester.widget<AppSelect<RouterTool>>(selector);
+    expect(options.value, isNull);
+    expect(options.options.keys, unorderedEquals(RouterTool.values));
+    expect(
+        find.byType(MenuItemButton), findsNWidgets(RouterTool.values.length));
     await tester.tap(find.text('OpenClash'));
     await tester.pumpAndSettle();
     await tester.enterText(port, '9096');
@@ -338,6 +381,50 @@ void main() {
     expect(value(port), '9096');
     expect(value(sshPort), '22');
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'only Finish setup checks the entered router and waits for approval',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'app_language': 'en'});
+    await AppLocaleController.instance.load();
+    final reads = <ConnectionSettings>[];
+    await tester.pumpWidget(AppLocaleScope(
+        controller: AppLocaleController.instance,
+        child: MaterialApp(
+            theme: AppTheme.light(),
+            home: SetupWizardPage(
+                detectionService:
+                    _Detection(() async => throw StateError('offline')),
+                readBackup: (device) async {
+                  reads.add(device);
+                  return AppConfiguration.decode(
+                      Uint8List.fromList(utf8.encode(jsonEncode({
+                    'format': 'proxly-app-configuration',
+                    'version': 1,
+                    'preferences': {'theme_mode': 'dark'},
+                    'devices': []
+                  }))));
+                }))));
+    await _goToConnection(tester);
+    expect(reads, isEmpty);
+    await tester.enterText(
+        find.byKey(const ValueKey('controller_address_field')), 'router.local');
+    final password = find.byKey(const ValueKey('ssh_secret_field'));
+    await tester.ensureVisible(password);
+    await tester.enterText(password, 'test-password');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(reads, isEmpty);
+    await tester.tap(find.text('Finish setup'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(reads.single.host, 'router.local:9090');
+    expect(reads.single.sshPassword, 'test-password');
+    expect(find.text('Restore from router'), findsOneWidget);
+    expect((await SharedPreferences.getInstance()).getString('theme_mode'),
+        isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('old detection cannot save changed inputs or duplicate requests',
@@ -378,7 +465,7 @@ void main() {
     await tester.pump();
     expect(calls, 2);
     expect(detector.lastHost, 'new-router.local:9090');
-    expect(find.byType(AppOptionsSheet<RouterTool>), findsNothing);
+    expect(find.byType(MenuItemButton), findsNothing);
     await tester.pumpWidget(const SizedBox());
     retry.complete(const RouterDetectionResult(
         tool: RouterTool.generic, core: ProxyCore.unknown, version: 'new'));
@@ -469,9 +556,7 @@ void main() {
         final option = choice == RouterTool.generic
             ? 'Mihomo / Clash generic configuration'
             : tr(choice.label);
-        await tester.tap(find.descendant(
-            of: find.byType(AppOptionsSheet<RouterTool>),
-            matching: find.text(option)));
+        await tester.tap(find.widgetWithText(MenuItemButton, option));
         await tester.pumpAndSettle();
         if (choice == RouterTool.generic) {
           expect(
@@ -633,7 +718,7 @@ void main() {
     }
   });
 
-  testWidgets('setup and settings show test feedback below their actions',
+  testWidgets('all controller forms show test feedback below their actions',
       (tester) async {
     SharedPreferences.setMockInitialValues({
       'app_language': 'en',
@@ -662,25 +747,42 @@ void main() {
     final address = find.byKey(const ValueKey('controller_address_field'));
     final testAction = find.text('Test connection');
     final feedback = find.byType(ControllerTestFeedback);
-    for (final isSetup in [true, false]) {
-      if (isSetup) {
-        await pumpPage(SetupWizardPage(detectionService: service));
-        await _goToConnection(tester);
+    for (final page in [
+      SetupWizardPage(detectionService: service),
+      SettingsPage(detectionService: service),
+      DeviceEditorPage(detectionService: service),
+    ]) {
+      await pumpPage(page);
+      final isSetup = page is SetupWizardPage;
+      if (isSetup) await _goToConnection(tester);
+      if (page is SettingsPage) {
+        await tester
+            .tap(find.byKey(const ValueKey('settings_controller_expand')));
+        await tester.pumpAndSettle();
+      }
+      if (page is! SettingsPage) {
         await tester.enterText(address, 'router.local');
         FocusManager.instance.primaryFocus?.unfocus();
         await tester.pumpAndSettle();
-      } else {
-        await pumpPage(SettingsPage(detectionService: service));
       }
 
       await tester.ensureVisible(testAction);
       await tester.pumpAndSettle();
+      final button = tester.widget<OutlinedButton>(
+          find.ancestor(of: testAction, matching: find.byType(OutlinedButton)));
+      expect(button.style!.backgroundColor!.resolve({}), Colors.transparent);
+      expect(button.style!.side!.resolve({})!.color, AppTheme.lightPrimary);
+      expect(button.style!.splashFactory, isA<AppRippleFactory>());
       await tester.tap(testAction);
       await tester.pumpAndSettle();
-      final card = find.byKey(
-        ValueKey(
-            isSetup ? 'setup_connection_card' : 'settings_connection_card'),
-      );
+      final card = page is DeviceEditorPage
+          ? find.byType(ControllerFormActions)
+          : find.byKey(ValueKey(
+              isSetup ? 'setup_connection_card' : 'settings_connection_card'));
+      if (!isSetup) {
+        expect(tester.getCenter(testAction).dy,
+            closeTo(tester.getCenter(find.text('Save')).dy, 1));
+      }
       expect(find.descendant(of: card, matching: feedback), findsOneWidget);
       expect(find.text('Connection successful').hitTestable(), findsOneWidget);
       expect(tester.getRect(feedback).top,
@@ -851,12 +953,9 @@ void main() {
           find.descendant(of: option, matching: find.byType(ImageFiltered)),
           findsNothing,
         );
-        expect(semanticsFor(option).properties.enabled, isFalse);
+        expect(semanticsFor(option).properties.enabled, isTrue);
       }
     }
-    await tester.tap(find.byKey(const ValueKey('theme_mode_system_switch')));
-    await tester.pumpAndSettle();
-    expect(semanticsFor(light).properties.selected, isTrue);
     await tester.tap(dark);
     await tester.pumpAndSettle();
     expect(semanticsFor(dark).properties.selected, isTrue);
@@ -864,6 +963,36 @@ void main() {
       tester.widget<ThemeModeSelector>(selector).mode,
       ThemeMode.dark,
     );
+  });
+
+  testWidgets('More opens the full appearance page and returns to preferences',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'app_language': 'en'});
+    await AppLocaleController.instance.load();
+    final previousMode = ProxlyApp.activeThemeMode;
+    addTearDown(() => ProxlyApp.activeThemeMode = previousMode);
+    await tester.pumpWidget(const ProxlyApp(
+      showSetupWizard: true,
+      initialThemeMode: ThemeMode.light,
+    ));
+    await _acceptAndStartSetup(tester);
+
+    expect(find.text(tr('跟随系统')), findsOneWidget);
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppearancePage), findsOneWidget);
+    expect(find.text(tr('跟随系统')), findsOneWidget);
+    await tester.tap(find.text(tr('深色')));
+    await tester.pumpAndSettle();
+    expect(ProxlyApp.activeThemeMode, ThemeMode.dark);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Preferences'), findsOneWidget);
+    expect(
+        tester.widget<ThemeModeSelector>(find.byType(ThemeModeSelector)).mode,
+        ThemeMode.dark);
+    expect((await SharedPreferences.getInstance()).getString('theme_mode'),
+        isNull);
   });
 
   testWidgets('short screens keep setup typography at its intended size',

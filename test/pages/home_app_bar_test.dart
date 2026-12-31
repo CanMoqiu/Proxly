@@ -252,7 +252,7 @@ void main() {
       final buttonMaterial =
           find.descendant(of: retry, matching: find.byType(Material));
       expect(tester.widget<Material>(buttonMaterial).color,
-          theme.colorScheme.primary);
+          theme.colorScheme.normalAction.fill);
       await tester.tap(retry);
       await tester.pump();
     }

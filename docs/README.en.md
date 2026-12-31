@@ -6,7 +6,7 @@
 
 | Guide | Contents |
 | --- | --- |
-| [User guide](dashboard.en.md) | First-time setup, device switching, Home customization, backend support, YAML management, and app updates |
+| [User guide](dashboard.en.md) | First-time setup, appearance and panels, rules and logs, device management, YAML management, and app updates |
 | [Demo](dashboard.en.md#try-the-demo) | Explore OpenClash offline, add a real device, and remove the demo |
 | [Backup and restore](dashboard.en.md#backup-and-restore) | App configuration import and export, restoration during setup, and credentials |
 | [iOS installation](ios-selfsign.en.md) | Signing and installation on iPhone and iPad, downloading IPAs in the app, in-place updates, and renewal |

@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'package:proxly/core/files/transfer_cache.dart';
+import 'package:file_picker/file_picker.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -7,6 +10,32 @@ class ZashboardConfigValidator {
   static const maxBytes = 5 * 1024 * 1024;
   static const maxKeys = 2000;
   static const maxValueBytes = 1024 * 1024;
+
+  static Future<Uint8List?> pickFile(
+          List<String> extensions) =>
+      TransferCache.pick(
+          () => FilePicker.platform.pickFiles(
+              type: FileType.custom,
+              allowedExtensions: extensions,
+              withReadStream: true),
+          _readBoundedConfigFile);
+
+  static Future<Uint8List> _readBoundedConfigFile(PlatformFile file) async {
+    Stream<List<int>>? stream = file.readStream;
+    if (stream == null && file.path != null) {
+      stream = File(file.path!).openRead();
+    }
+    if (stream == null && file.bytes != null) {
+      stream = Stream.value(file.bytes!);
+    }
+    if (stream == null) {
+      throw const FormatException('读取文件失败');
+    }
+    return ZashboardConfigValidator.readBounded(
+      stream,
+      reportedSize: file.size,
+    );
+  }
 
   static Future<Uint8List> readBounded(
     Stream<List<int>> stream, {

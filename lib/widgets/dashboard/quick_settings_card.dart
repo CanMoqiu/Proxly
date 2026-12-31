@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_locale.dart';
 import '../../theme/app_theme.dart';
 import '../adaptive_ui.dart';
+import '../sliding_selector.dart';
 import '../../services/openclash_quick_settings_service.dart';
 import '../../services/router_tool.dart';
 import 'dashboard_button_style.dart';
@@ -79,11 +80,7 @@ class OpenClashQuickSettingsCard extends StatelessWidget {
     }
 
     return Container(
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: cardBorder, width: 0.5),
-      ),
+      decoration: AppControlLayout.group(cardBg),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -92,11 +89,7 @@ class OpenClashQuickSettingsCard extends StatelessWidget {
             dashboardCardTitle(DashboardCardId.quickSettings),
             alignment: Alignment.centerLeft,
             textAlign: TextAlign.left,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: textColor,
-            ),
+            style: AppControlLayout.heading.copyWith(color: textColor),
           ),
           const SizedBox(height: 16),
           if (readFailed) ...[
@@ -281,6 +274,8 @@ class _QuickChoiceGroup<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final index = values.indexWhere((value) => value == selected);
     return Container(
       key: ValueKey('${valueKeyPrefix}_group'),
       padding: const EdgeInsets.all(3),
@@ -294,6 +289,45 @@ class _QuickChoiceGroup<T> extends StatelessWidget {
         labels: labels,
         spacing: 0,
         reservedItemWidth: DashboardButtonStyle.padding.horizontal + 2,
+        horizontalBuilder: index < 0
+            ? null
+            : (context) => SizedBox(
+                  height: DashboardButtonStyle.minimumHeight,
+                  child: SlidingSelector(
+                    count: values.length,
+                    selected: index,
+                    enabled: enabled,
+                    onSelect: (i) => onSelected(values[i]),
+                    activeColor: enabled
+                        ? scheme.onPrimaryContainer
+                        : palette.textDisabled,
+                    inactiveColor:
+                        enabled ? palette.textSecondary : palette.textDisabled,
+                    indicatorBuilder: (_) => DecoratedBox(
+                        key: ValueKey('${valueKeyPrefix}_indicator'),
+                        decoration: BoxDecoration(
+                          color: scheme.primaryContainer,
+                          borderRadius: AppControlLayout.buttonRadius,
+                          border: Border.all(
+                              color: enabled
+                                  ? scheme.normalAction.fill
+                                  : palette.border,
+                              width: 1.2),
+                        )),
+                    itemBuilder: (i, color, _) => Padding(
+                      key: ValueKey('${valueKeyPrefix}_${values[i]}'),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Center(
+                          child: AdaptiveSingleLineText(labels[i],
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: i == index
+                                      ? FontWeight.w600
+                                      : FontWeight.normal,
+                                  color: color))),
+                    ),
+                  ),
+                ),
         children: [
           for (var index = 0; index < values.length; index++)
             _QuickChoiceButton(

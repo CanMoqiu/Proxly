@@ -231,19 +231,23 @@ void main() {
     expect(find.byKey(const ValueKey('app_feedback_banner')), findsNothing);
   });
 
-  testWidgets('a new feedback banner immediately replaces the previous one',
+  testWidgets('a new feedback banner moves the previous one above it',
       (tester) async {
     await tester.pumpWidget(
       MaterialApp(theme: AppTheme.light(), home: const _RouteFeedbackPage()),
     );
     await tester.tap(find.text('replace notice'));
     await tester.pump();
-    expect(find.text('first'), findsNothing);
-    expect(find.text('second'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('app_feedback_banner')),
-      findsOneWidget,
-    );
+    await tester.pumpAndSettle();
+    final banners = find.byKey(const ValueKey('app_feedback_banner'));
+    expect(banners, findsNWidgets(2));
+    expect(tester.getRect(banners.first).bottom + 8,
+        closeTo(tester.getRect(banners.last).top, .5));
+    expect(tester.getTopLeft(find.text('first')).dy,
+        lessThan(tester.getTopLeft(find.text('second')).dy));
+    await tester.pump(AppFeedback.normalDuration);
+    await tester.pumpAndSettle();
+    expect(banners, findsNothing);
   });
 
   testWidgets('feedback stays within the right three quarters and lower half',
@@ -329,7 +333,8 @@ void main() {
 
     await tester.tap(find.text('show long'));
     await tester.pump(const Duration(milliseconds: 220));
-    final longBounds = tester.getRect(banner);
+    await tester.pumpAndSettle();
+    final longBounds = tester.getRect(banner.last);
 
     expect(longBounds.bottom, closeTo(shortBounds.bottom, 0.01));
     expect(longBounds.top, lessThan(shortBounds.top));

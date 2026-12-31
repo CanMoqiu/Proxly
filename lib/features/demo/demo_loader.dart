@@ -1,3 +1,4 @@
+import '../../core/files/cache_guard.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -43,60 +44,80 @@ class DemoLoader {
     return 'const data=${jsonEncode(data)};\n${(manifest["entry"] as List).map((k) => entries[k]!).join("\n")}';
   }
 
-  static Future<void> install(
-      {File? destination, void Function(double)? progress}) async {
-    final target = destination ?? await file;
-    final part = File('${target.path}.part');
-    if (await part.exists()) await part.delete();
-    if (await target.exists() && await target.length() == packageBytes) {
-      try {
-        verify(await target.readAsBytes());
-        return;
-      } on FormatException {
-        /* Replace invalid packages only after verification. */
-      }
-    }
-    final client = http.Client();
-    try {
-      Future<http.StreamedResponse> fetch(Uri uri) => client
-          .send(http.Request('GET', uri)..followRedirects = false)
-          .timeout(const Duration(seconds: 15));
-      var response = await fetch(Uri.parse(url));
-      // The original beta commit can become unreachable after branch removal.
-      if (response.statusCode == HttpStatus.notFound) {
-        await response.stream.listen(null).cancel();
-        response = await fetch(Uri.parse(
-            'https://raw.githubusercontent.com/CanMoqiu/Proxly/main/demo/openclash.proxlydemo'));
-      }
-      if (response.statusCode != 200) {
-        throw const HttpException('Download failed');
-      }
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk
-          in response.stream.timeout(const Duration(seconds: 15))) {
-        if (bytes.length + chunk.length > packageBytes) {
-          throw const FormatException();
-        }
-        bytes.add(chunk);
-        progress?.call(bytes.length / packageBytes);
-      }
-      final raw = bytes.takeBytes();
-      verify(raw);
-      await part.writeAsBytes(raw, flush: true);
-      await part.rename(target.path);
-    } finally {
-      client.close();
-      if (await part.exists()) await part.delete();
-    }
+  static final _files = CacheGuard();
+
+  static Future<int> partialBytes() async {
+    if (_files.busy) return 0;
+    final part = File('${(await file).path}.part');
+    return await FileSystemEntity.type(part.path, followLinks: false) ==
+            FileSystemEntityType.file
+        ? part.length()
+        : 0;
   }
 
-  static Future<void> uninstall() async {
-    await instance.stop();
-    final target = await file;
-    for (final f in [target, File('${target.path}.part')]) {
-      if (await f.exists()) await f.delete();
-    }
-  }
+  static Future<void> clearPartial() => _files.clear(() async {
+        final part = File('${(await file).path}.part');
+        if (await FileSystemEntity.type(part.path, followLinks: false) ==
+            FileSystemEntityType.file) {
+          await part.delete();
+        }
+      });
+
+  static Future<void> install(
+          {File? destination, void Function(double)? progress}) =>
+      _files.use(() async {
+        final target = destination ?? await file;
+        final part = File('${target.path}.part');
+        if (await part.exists()) await part.delete();
+        if (await target.exists() && await target.length() == packageBytes) {
+          try {
+            verify(await target.readAsBytes());
+            return;
+          } on FormatException {
+            /* Replace invalid packages only after verification. */
+          }
+        }
+        final client = http.Client();
+        try {
+          Future<http.StreamedResponse> fetch(Uri uri) => client
+              .send(http.Request('GET', uri)..followRedirects = false)
+              .timeout(const Duration(seconds: 15));
+          var response = await fetch(Uri.parse(url));
+          // The original beta commit can become unreachable after branch removal.
+          if (response.statusCode == HttpStatus.notFound) {
+            await response.stream.listen(null).cancel();
+            response = await fetch(Uri.parse(
+                'https://raw.githubusercontent.com/CanMoqiu/Proxly/main/demo/openclash.proxlydemo'));
+          }
+          if (response.statusCode != 200) {
+            throw const HttpException('Download failed');
+          }
+          final bytes = BytesBuilder(copy: false);
+          await for (final chunk
+              in response.stream.timeout(const Duration(seconds: 15))) {
+            if (bytes.length + chunk.length > packageBytes) {
+              throw const FormatException();
+            }
+            bytes.add(chunk);
+            progress?.call(bytes.length / packageBytes);
+          }
+          final raw = bytes.takeBytes();
+          verify(raw);
+          await part.writeAsBytes(raw, flush: true);
+          await part.rename(target.path);
+        } finally {
+          client.close();
+          if (await part.exists()) await part.delete();
+        }
+      });
+
+  static Future<void> uninstall() => _files.use(() async {
+        await instance.stop();
+        final target = await file;
+        for (final f in [target, File('${target.path}.part')]) {
+          if (await f.exists()) await f.delete();
+        }
+      });
 
   HeadlessInAppWebView? _view;
   InAppWebViewController? _controller;

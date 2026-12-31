@@ -1,3 +1,4 @@
+import 'package:proxly/core/files/transfer_cache.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -10,6 +11,8 @@ import '../../l10n/app_locale.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_feedback.dart';
 import '../../widgets/app_popup.dart';
+import '../../services/connection_settings_store.dart';
+import 'router_backup.dart';
 import 'app_configuration.dart';
 
 class AppConfigurationActions extends StatefulWidget {
@@ -42,6 +45,16 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
     widget.onBusyChanged?.call(true);
     try {
       await action();
+    } on MissingRouterBackup {
+      if (mounted) {
+        AppFeedback.showSnackBar(context, tr('当前软路由上没有 Proxly 备份'),
+            tone: AppFeedbackTone.warning);
+      }
+    } on MissingRouterPassword {
+      if (mounted) {
+        AppFeedback.showSnackBar(context, tr('请先在控制器设置中填写 SSH 密码'),
+            tone: AppFeedbackTone.warning);
+      }
     } on FormatException {
       if (mounted) {
         AppFeedback.showSnackBar(
@@ -63,6 +76,38 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
     }
   }
 
+  Future<void> _upload() => _run(_ConfigurationAction.upload, () async {
+        final store = ConnectionSettingsStore.instance;
+        final generation = store.deviceGeneration;
+        final device = store.activeDevice!;
+        final confirmed = await AppPopup.dialog<bool>(
+          context: context,
+          builder: (context) => AppDialog(
+            title: Text(tr('上传到软路由')),
+            content: Text(
+                '${device.name} · ${device.host}\n${RouterBackup.path}\n\n${tr("将覆盖该路由上的 Proxly 备份。包含应用偏好和所有真实设备的基本信息，不含密钥和密码。")}'),
+            actions: [
+              AppActionButton(
+                  variant: AppButtonVariant.text,
+                  onPressed: () => AppPopup.close(context, false),
+                  child: Text(tr('取消'))),
+              AppActionButton(
+                  onPressed: () => AppPopup.close(context, true),
+                  child: Text(tr('备份'))),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+        store.requireDeviceGeneration(generation);
+        final bytes = await AppConfiguration.export();
+        if (!mounted) return;
+        await RouterBackup.upload(generation, bytes);
+        if (mounted) {
+          AppFeedback.showSnackBar(context, tr('已备份到软路由'),
+              tone: AppFeedbackTone.success);
+        }
+      }, '上传到软路由失败');
+
   Future<void> _export() => _run(_ConfigurationAction.save, () async {
         final bytes = await AppConfiguration.export();
         if (!mounted) return;
@@ -78,47 +123,66 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
       }, '导出应用配置失败');
 
   Future<void> _import() => _run(_ConfigurationAction.load, () async {
-        final picked = await FilePicker.platform.pickFiles(
-          dialogTitle: tr('导入应用配置'),
-          type: FileType.custom,
-          allowedExtensions: const ['json'],
-          withData: false,
-          withReadStream: true,
-        );
-        if (!mounted || picked == null || picked.files.isEmpty) return;
-        final configuration = AppConfiguration.decode(
-          await _readFile(picked.files.single),
-        );
+        final bytes = await TransferCache.pick(
+            () => FilePicker.platform.pickFiles(
+                  dialogTitle: tr('导入应用配置'),
+                  type: FileType.custom,
+                  allowedExtensions: const ['json'],
+                  withData: false,
+                  withReadStream: true,
+                ),
+            _readFile);
+        if (!mounted || bytes == null) return;
+        await _confirmImport(AppConfiguration.decode(bytes));
+      }, '导入应用配置失败');
+
+  Future<void> _download() => _run(_ConfigurationAction.download, () async {
+        final store = ConnectionSettingsStore.instance;
+        final generation = store.deviceGeneration;
+        final device = store.activeDevice!;
+        final configuration = await RouterBackup.download(generation);
         if (!mounted) return;
-        final confirmed = await AppPopup.dialog<bool>(
-          context: context,
-          builder: (context) => AppDialog(
-            title: Text(tr('导入应用配置？')),
-            content: Text(tr(widget.forSetup
+        await _confirmImport(configuration,
+            generation: generation,
+            source:
+                '${device.name} · ${device.host}\n${RouterBackup.path}\n\n');
+      }, '从软路由导入失败');
+
+  Future<void> _confirmImport(AppConfiguration configuration,
+      {int? generation, String source = ''}) async {
+    final confirmed = await AppPopup.dialog<bool>(
+      context: context,
+      builder: (context) => AppDialog(
+        title: Text(tr(generation == null ? '导入应用配置？' : '从软路由导入')),
+        content: Text(source +
+            tr(widget.forSetup
                 ? '将载入应用偏好和设备信息。下一步可填写设备凭据。'
                 : '将应用文件中的偏好设置，并添加缺少的设备。新设备需要重新填写凭据。')),
-            actions: [
-              AppActionButton(
-                variant: AppButtonVariant.text,
-                onPressed: () => AppPopup.close(context, false),
-                child: Text(tr('取消')),
-              ),
-              AppActionButton(
-                onPressed: () => AppPopup.close(context, true),
-                child: Text(tr('导入应用配置')),
-              ),
-            ],
+        actions: [
+          AppActionButton(
+            variant: AppButtonVariant.text,
+            onPressed: () => AppPopup.close(context, false),
+            child: Text(tr('取消')),
           ),
-        );
-        if (!mounted || confirmed != true) return;
-        await widget.onImport(configuration);
-        if (!mounted) return;
-        AppFeedback.showSnackBar(
-          context,
-          tr(widget.forSetup ? '配置已载入，完成设置后保存' : '应用配置已导入'),
-          tone: AppFeedbackTone.success,
-        );
-      }, '导入应用配置失败');
+          AppActionButton(
+            onPressed: () => AppPopup.close(context, true),
+            child: Text(tr('导入应用配置')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    if (generation != null) {
+      ConnectionSettingsStore.instance.requireDeviceGeneration(generation);
+    }
+    await widget.onImport(configuration);
+    if (!mounted) return;
+    AppFeedback.showSnackBar(
+      context,
+      tr(widget.forSetup ? '配置已载入，完成设置后保存' : '应用配置已导入'),
+      tone: AppFeedbackTone.success,
+    );
+  }
 
   static Future<Uint8List> _readFile(PlatformFile file) async {
     if (file.size > AppConfiguration.maxBytes) {
@@ -142,31 +206,111 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return Column(
-      children: [
+    final store = ConnectionSettingsStore.instance;
+    final remote =
+        !widget.forSetup && store.activeDevice != null && !store.isDemo;
+    Widget row(_ConfigurationAction kind, String label, Widget icon,
+            VoidCallback action) =>
         AppSheetOptionTile(
-          label: tr('导入应用配置'),
-          leading: const Icon(Icons.file_open_outlined),
+          label: tr(label),
+          leading: icon,
           minHeight: AppControlLayout.actionRowHeight,
           trailing: const SizedBox.square(dimension: AppControlLayout.icon),
-          loading: _activeAction == _ConfigurationAction.load,
-          onTap: _activeAction == null ? _import : null,
-        ),
-        if (!widget.forSetup) ...[
-          Divider(height: 0, color: palette.border),
-          AppSheetOptionTile(
-            label: tr('导出应用配置'),
-            leading: const Icon(Icons.outbox_rounded),
-            minHeight: AppControlLayout.actionRowHeight,
-            trailing: const SizedBox.square(dimension: AppControlLayout.icon),
-            loading: _activeAction == _ConfigurationAction.save,
-            onTap: _activeAction == null ? _export : null,
-          ),
-        ],
+          loading: _activeAction == kind,
+          onTap: _activeAction == null ? action : null,
+        );
+    final rows = [
+      row(_ConfigurationAction.load, '导入应用配置',
+          const _LocalTransferIcon(importing: true), _import),
+      if (!widget.forSetup)
+        row(_ConfigurationAction.save, '导出应用配置',
+            const _LocalTransferIcon(importing: false), _export),
+      if (remote) ...[
+        row(_ConfigurationAction.upload, '上传到软路由',
+            const Icon(Icons.cloud_upload_outlined), _upload),
+        row(_ConfigurationAction.download, '从软路由导入',
+            const Icon(Icons.cloud_download_outlined), _download),
       ],
+    ];
+    return Column(children: [
+      for (final (i, child) in rows.indexed) ...[
+        if (i > 0)
+          Divider(
+              height: 1,
+              thickness: .5,
+              indent: 16,
+              endIndent: 16,
+              color: AppPalette.of(context).border),
+        child,
+      ],
+    ]);
+  }
+}
+
+enum _ConfigurationAction { load, save, upload, download }
+
+class _LocalTransferIcon extends StatelessWidget {
+  const _LocalTransferIcon({required this.importing});
+
+  final bool importing;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = IconTheme.of(context);
+    final size = style.size ?? AppControlLayout.icon;
+    return ExcludeSemantics(
+      child: CustomPaint(
+        key: ValueKey(importing
+            ? 'configuration_import_icon'
+            : 'configuration_export_icon'),
+        size: Size.square(size),
+        painter: _LocalTransferPainter(
+          importing: importing,
+          color: style.color ?? Theme.of(context).colorScheme.onSurface,
+        ),
+      ),
     );
   }
 }
 
-enum _ConfigurationAction { load, save }
+class _LocalTransferPainter extends CustomPainter {
+  const _LocalTransferPainter({required this.importing, required this.color});
+
+  final bool importing;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 24, size.height / 24);
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.7
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    final tray = Path()
+      ..moveTo(4, 14)
+      ..lineTo(4, 19)
+      ..quadraticBezierTo(4, 21, 6, 21)
+      ..lineTo(18, 21)
+      ..quadraticBezierTo(20, 21, 20, 19)
+      ..lineTo(20, 14);
+    canvas.drawPath(tray, stroke);
+
+    final tip = importing ? 15.0 : 3.0;
+    final wing = importing ? 11.0 : 7.0;
+    canvas.drawLine(const Offset(12, 3), const Offset(12, 15), stroke);
+    canvas.drawPath(
+        Path()
+          ..moveTo(8, wing)
+          ..lineTo(12, tip)
+          ..lineTo(16, wing),
+        stroke);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_LocalTransferPainter oldDelegate) =>
+      importing != oldDelegate.importing || color != oldDelegate.color;
+}

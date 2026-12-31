@@ -77,6 +77,7 @@ class _DashboardCardListState extends State<DashboardCardList> {
     final ids = layout.availableOrder(unavailable: excluded);
     final addable = hidden.where((id) => !unavailable.contains(id));
     final palette = AppPalette.of(context);
+    final remove = Theme.of(context).colorScheme.deleteAction;
     return AdaptiveContent(
         maxWidth: 1152,
         child: DashboardReorderableList(
@@ -127,7 +128,6 @@ class _DashboardCardListState extends State<DashboardCardList> {
                 AppActionButton(
                     variant: AppButtonVariant.text,
                     style: DashboardButtonStyle.action,
-                    showPressFeedback: false,
                     onPressed: () {
                       widget.onSave(layout.reset());
                       _revealFooter();
@@ -145,7 +145,6 @@ class _DashboardCardListState extends State<DashboardCardList> {
                 key: const ValueKey('home_customize_button'),
                 onPressed: widget.onEditPressed,
                 style: DashboardButtonStyle.action,
-                showPressFeedback: false,
                 icon: Icon(
                     editing
                         ? Icons.check_rounded
@@ -180,9 +179,10 @@ class _DashboardCardListState extends State<DashboardCardList> {
                                     widget.onSave(layout.setVisible(id, false)),
                                 icon: CircleAvatar(
                                   radius: 14,
-                                  backgroundColor: palette.error,
+                                  backgroundColor: remove.fill,
+                                  foregroundColor: remove.onFill,
                                   child: const Icon(Icons.remove_rounded,
-                                      size: 20, color: Colors.white),
+                                      size: 20),
                                 ),
                               )),
                         ])
@@ -220,8 +220,8 @@ class _AddDashboardCard extends StatelessWidget {
               onPressed: onAdd,
               icon: CircleAvatar(
                 radius: 14,
-                backgroundColor: theme.colorScheme.primary,
-                foregroundColor: theme.colorScheme.onPrimary,
+                backgroundColor: theme.colorScheme.normalAction.fill,
+                foregroundColor: theme.colorScheme.normalAction.onFill,
                 child: const Icon(Icons.add_rounded, size: 20),
               ),
             ),

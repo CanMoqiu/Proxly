@@ -25,25 +25,17 @@ class ClashOperationsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final cardBg = palette.surface, cardBorder = palette.border;
+    final cardBg = palette.surface;
     final textColor = palette.textPrimary;
     return Container(
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: cardBorder, width: 0.5),
-      ),
+      decoration: AppControlLayout.group(cardBg),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             dashboardCardTitle(DashboardCardId.operations),
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: textColor,
-            ),
+            style: AppControlLayout.heading.copyWith(color: textColor),
           ),
           const SizedBox(height: 16),
           if (canRestart)

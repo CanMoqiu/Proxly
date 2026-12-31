@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxly/l10n/app_locale.dart';
-import 'package:proxly/widgets/adaptive_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -121,7 +120,7 @@ void main() {
     );
     expect(find.byType(AppLanguagePicker), findsOneWidget);
     expect(find.byIcon(Icons.language_rounded), findsOneWidget);
-    expect(find.byType(AppPickerChevron), findsOneWidget);
+    expect(find.byIcon(Icons.unfold_more_rounded), findsOneWidget);
 
     final closedContainer = tester.widget<Container>(
       find
@@ -135,10 +134,10 @@ void main() {
     expect(decoration.border, isA<Border>());
     expect(decoration.borderRadius, BorderRadius.circular(12));
 
-    await tester.tap(find.byType(AppPickerChevron));
+    await tester.tap(find.byIcon(Icons.unfold_more_rounded));
     await tester.pumpAndSettle();
 
-    expect(find.byType(ListTile), findsNWidgets(2));
+    expect(find.byType(MenuItemButton), findsNWidgets(2));
     expect(find.text('简体中文'), findsAtLeastNWidgets(1));
     expect(find.text('English'), findsOneWidget);
     expect(find.textContaining('繁體中文'), findsNothing);
@@ -150,8 +149,7 @@ void main() {
     expect(AppLocaleController.instance.language, AppLanguage.english);
   });
 
-  testWidgets('compact language picker keeps bottom sheet trigger layout tight',
-      (tester) async {
+  testWidgets('compact language select fits a narrow screen', (tester) async {
     SharedPreferences.setMockInitialValues({'app_language': 'en'});
     await AppLocaleController.instance.load();
     tester.view.physicalSize = const Size(240, 360);

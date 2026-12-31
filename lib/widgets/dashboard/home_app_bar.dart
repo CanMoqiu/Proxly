@@ -200,7 +200,6 @@ class _DashboardConsoleButtonState extends State<DashboardConsoleButton>
             _controller.reverse();
           }
         },
-        showPressFeedback: false,
         child: Center(
           child: ScaleTransition(
             scale: _scale,

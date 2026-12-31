@@ -146,8 +146,8 @@ String? _uploadFileNameError(String value) {
       RegExp(r'[\x00-\x1F\x7F]').hasMatch(value)) {
     return '文件名不能包含路径分隔符或控制字符';
   }
-  if (!ClashConfigFileService.isYamlPath(value)) {
-    return '文件名需以 .yaml 或 .yml 结尾';
+  if (!ClashConfigFileService.isImportName(value)) {
+    return '文件名需以 .yaml 结尾';
   }
   return null;
 }

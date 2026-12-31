@@ -26,32 +26,26 @@ class ClashOverviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final cardBg = palette.surface, cardBorder = palette.border;
+    final cardBg = palette.surface;
     final textPrimary = palette.textPrimary,
         textSecondary = palette.textSecondary;
-    final primary = Theme.of(context).colorScheme.primary;
+    final scheme = Theme.of(context).colorScheme;
+    final primary = scheme.primary;
+    final uploadColor = scheme.successGreen;
     final maxChartSpeed = [...downloadSpeeds, ...uploadSpeeds]
         .fold(1024.0, (a, b) => a > b ? a : b);
     const chartHeight = 100.0;
     const tickFontSize = 9.0;
     final tickHeight = MediaQuery.textScalerOf(context).scale(tickFontSize);
     return Container(
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: cardBorder, width: 0.5),
-      ),
+      decoration: AppControlLayout.group(cardBg),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             dashboardCardTitle(DashboardCardId.overview),
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: textPrimary,
-            ),
+            style: AppControlLayout.heading.copyWith(color: textPrimary),
           ),
           const SizedBox(height: 16),
           Row(
@@ -81,7 +75,7 @@ class ClashOverviewCard extends StatelessWidget {
                 child: _StatCard(
                   label: tr('累计上传'),
                   value: _formatBytes(totalUpload),
-                  valueColor: palette.success,
+                  valueColor: uploadColor,
                   cardBg: palette.inputBackground,
                   textPrimary: textPrimary,
                   textSecondary: textSecondary,
@@ -132,6 +126,7 @@ class ClashOverviewCard extends StatelessWidget {
                         downloadSpeeds: downloadSpeeds,
                         uploadSpeeds: uploadSpeeds,
                         gridColor: palette.border,
+                        uploadColor: uploadColor,
                         maxSpeed: maxChartSpeed,
                         primary: primary,
                       ),
@@ -171,7 +166,7 @@ class ClashOverviewCard extends StatelessWidget {
               ),
               const SizedBox(width: 24),
               _SpeedLegend(
-                color: const Color(0xFF1D9E75),
+                color: uploadColor,
                 label: '↑ ${_formatSpeed(currentUpSpeed)}',
               ),
             ],
@@ -260,6 +255,7 @@ class _SpeedLegend extends StatelessWidget {
 class _SpeedChartPainter extends CustomPainter {
   final List<double> downloadSpeeds;
   final List<double> uploadSpeeds;
+  final Color uploadColor;
   final Color gridColor;
   final double maxSpeed;
   final Color primary;
@@ -267,6 +263,7 @@ class _SpeedChartPainter extends CustomPainter {
   _SpeedChartPainter({
     required this.downloadSpeeds,
     required this.uploadSpeeds,
+    required this.uploadColor,
     required this.gridColor,
     required this.maxSpeed,
     required this.primary,
@@ -306,7 +303,7 @@ class _SpeedChartPainter extends CustomPainter {
     }
 
     drawLine(downloadSpeeds, primary);
-    drawLine(uploadSpeeds, const Color(0xFF1D9E75));
+    drawLine(uploadSpeeds, uploadColor);
   }
 
   @override
@@ -314,6 +311,7 @@ class _SpeedChartPainter extends CustomPainter {
       old.gridColor != gridColor ||
       old.maxSpeed != maxSpeed ||
       old.primary != primary ||
+      old.uploadColor != uploadColor ||
       !listEquals(old.downloadSpeeds, downloadSpeeds) ||
       !listEquals(old.uploadSpeeds, uploadSpeeds);
 }

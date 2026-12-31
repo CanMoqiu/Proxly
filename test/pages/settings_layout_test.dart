@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:proxly/features/appearance/appearance_page.dart';
 import 'package:proxly/l10n/app_locale.dart';
 import 'package:proxly/pages/about_page.dart';
 import 'package:proxly/pages/developer_options_page.dart';
@@ -27,14 +28,15 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    await _expandController(tester);
     final address = find.byKey(const ValueKey('controller_address_field'));
-    final card = find.byKey(const ValueKey('settings_connection_card'));
     final focus = tester
         .widget<EditableText>(
           find.descendant(of: address, matching: find.byType(EditableText)),
         )
         .focusNode;
     for (final (label, page) in [
+      ('Theme', AppearancePage),
       ('Advanced options', DeveloperOptionsPage),
       ('About Proxly', AboutPage),
     ]) {
@@ -43,6 +45,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(focus.hasFocus, isTrue);
 
+      final card = find.byKey(const ValueKey('settings_connection_card'));
       await tester.ensureVisible(card);
       await tester.tapAt(tester.getTopLeft(card) + const Offset(8, 8));
       await tester.pumpAndSettle();
@@ -95,6 +98,7 @@ void main() {
       child: const MaterialApp(home: SettingsPage()),
     ));
     await tester.pumpAndSettle();
+    await _expandController(tester);
     expect(find.byKey(const ValueKey('controller_port_field')), findsNothing);
     expect(find.byKey(const ValueKey('controller_secret_field')), findsNothing);
     await tester.enterText(
@@ -145,6 +149,7 @@ void main() {
       controller: AppLocaleController.instance,
       child: const MaterialApp(home: SettingsPage()),
     ));
+    await _expandController(tester);
     final address = find.byKey(const ValueKey('controller_address_field'));
     final port = find.byKey(const ValueKey('controller_port_field'));
     final secret = find.byKey(const ValueKey('controller_secret_field'));
@@ -189,6 +194,7 @@ void main() {
         controller: AppLocaleController.instance,
         child: const MaterialApp(home: SettingsPage())));
     await tester.pumpAndSettle();
+    await _expandController(tester);
     expect(find.byType(DropdownButtonFormField<RouterTool>), findsNothing);
     expect(find.text('Identify proxy software and core'), findsNothing);
     final host = find.byKey(const ValueKey('controller_address_field'));
@@ -228,6 +234,7 @@ void main() {
       child: const MaterialApp(home: SettingsPage()),
     ));
     await tester.pumpAndSettle();
+    await _expandController(tester);
     final port = find.byKey(const ValueKey('ssh_port_field'));
     expect(tester.widget<TextField>(port).controller!.text, '2222');
     await tester.ensureVisible(port);
@@ -284,6 +291,7 @@ void main() {
 
     final name = find.byKey(const ValueKey('controller_name_field'));
     final backend = find.byKey(const ValueKey('controller_backend_picker'));
+    await _expandController(tester);
     final address = find.byKey(const ValueKey('controller_address_field'));
     final port = find.byKey(const ValueKey('controller_port_field'));
     expect(tester.getTopLeft(name).dy, lessThan(tester.getTopLeft(backend).dy));
@@ -376,4 +384,11 @@ void main() {
     expect(scrollView.padding, const EdgeInsets.fromLTRB(16, 24, 16, 42));
     expect((scrollView.padding! as EdgeInsets).bottom, lessThan(80));
   });
+}
+
+Future<void> _expandController(WidgetTester tester) async {
+  final field = find.byKey(const ValueKey('controller_address_field'));
+  expect(field, findsNothing);
+  await tester.tap(find.byKey(const ValueKey('settings_controller_expand')));
+  await tester.pumpAndSettle();
 }

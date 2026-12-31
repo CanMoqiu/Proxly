@@ -1,3 +1,10 @@
+import '../services/connection_panel_preferences.dart';
+import 'proxy_page.dart';
+import 'connections_page.dart';
+import '../services/controller_connection_state.dart';
+import '../services/web_panel_service.dart';
+import '../theme/appearance.dart';
+import '../widgets/tab_transition.dart';
 import '../widgets/app_popup.dart';
 import 'dart:async';
 
@@ -6,19 +13,17 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../app_route_observer.dart';
 import 'home_page.dart';
-import 'proxy_page.dart';
+import '../features/panels/native_proxies.dart';
 import 'settings_page.dart';
-import 'connections_page.dart';
+import '../features/panels/native_connections.dart';
 import '../services/update_service.dart';
 import '../services/app_platform.dart';
 import '../services/startup_cache_maintenance.dart';
-import '../services/controller_connection_state.dart';
 import '../services/connection_settings_store.dart';
 import '../services/clash_data_hub.dart';
 import '../services/router_detection_session.dart';
 import '../services/router_tool.dart';
 import '../services/web_panel_resume_state.dart';
-import '../services/web_panel_service.dart';
 import '../widgets/app_bottom_navigation_bar.dart';
 import '../widgets/update_dialog.dart';
 
@@ -35,13 +40,15 @@ class _MainShellState extends State<MainShell>
     with RouteAware, WidgetsBindingObserver {
   int _currentIndex = 0;
   final Set<int> _visitedTabs = {0};
+  bool _web = false;
+  bool get _webEnabled => _web && _tool.supportsWebPanels;
   int _tabRevision = 0;
+  Timer? _warmupTimer;
+  bool _proxySettled = false;
   bool _routeVisible = true;
   bool _showConsoleButton = false;
-  Timer? _warmupTimer;
   Timer? _updateCheckTimer;
   bool _initialUpdateCheckPending = false;
-  bool _proxySettled = false;
   late final _resumeState = WebPanelResumeState(now: widget.backgroundClock);
   int _deviceViewEpoch = 0;
   RouterTool _tool =
@@ -52,7 +59,7 @@ class _MainShellState extends State<MainShell>
 
   bool get _canWarm =>
       mounted &&
-      _tool.supportsWebPanels &&
+      _webEnabled &&
       _resumeState.foreground &&
       _routeVisible &&
       (_currentIndex == 0 || _currentIndex == 1) &&
@@ -84,7 +91,13 @@ class _MainShellState extends State<MainShell>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      UpdateService.instance.installerReturned();
+    }
+    final foreground = _resumeState.foreground;
     _resumeState.didChangeState(state);
+    if (foreground != _resumeState.foreground) setState(() {});
+    _scheduleWarmup();
     final elapsed = state == AppLifecycleState.resumed
         ? _resumeState.consumeBackgroundDuration()
         : null;
@@ -102,7 +115,6 @@ class _MainShellState extends State<MainShell>
         _updateCheckTimer == null) {
       unawaited(_autoCheckUpdate());
     }
-    _scheduleWarmup();
   }
 
   void _refreshBackendOnLaunch() {
@@ -157,33 +169,31 @@ class _MainShellState extends State<MainShell>
   void didPopNext() {
     setState(() => _routeVisible = true);
     _loadPrefs();
-    // Reconcile Web panel visibility after returning from the pushed console route.
-    _syncWebPanelTabState();
-    _scheduleWarmup();
   }
 
   @override
   void didPushNext() {
     setState(() => _routeVisible = false);
-    _scheduleWarmup();
+    _warmupTimer?.cancel();
   }
 
   @override
   void dispose() {
     shellRouteObserver.unsubscribe(this);
     _warmupTimer?.cancel();
+    ControllerConnectionState.instance.removeListener(_scheduleWarmup);
+    WebPanelSync.instance.proxyTabActive = false;
+    WebPanelSync.instance.connectionsTabActive = false;
     _updateCheckTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    ControllerConnectionState.instance.removeListener(_scheduleWarmup);
     ConnectionSettingsStore.instance.removeListener(_handleDeviceSettings);
     super.dispose();
   }
 
   void _syncWebPanelTabState() {
-    WebPanelSync.instance.proxyTabActive =
-        _currentIndex == 1 && _tool.supportsWebPanels;
+    WebPanelSync.instance.proxyTabActive = _currentIndex == 1 && _webEnabled;
     WebPanelSync.instance.connectionsTabActive =
-        _currentIndex == 2 && _tool.supportsWebPanels;
+        _currentIndex == 2 && _webEnabled;
   }
 
   void _handleDeviceSettings() {
@@ -195,8 +205,8 @@ class _MainShellState extends State<MainShell>
         !(change == ConnectionSettingsChange.routerIdentity && tool != _tool)) {
       return;
     }
-    _warmupTimer?.cancel();
     _tabRevision++;
+    _proxySettled = false;
     ClashDataHub.instance.resetBaseline(clearSnapshot: true);
     setState(() {
       _tool = tool;
@@ -205,12 +215,12 @@ class _MainShellState extends State<MainShell>
         _currentIndex = 0;
       }
       _deviceViewEpoch++;
-      _proxySettled = false;
       _visitedTabs
         ..clear()
         ..addAll([0, _currentIndex]);
     });
     _syncWebPanelTabState();
+    _scheduleWarmup();
     if (change != ConnectionSettingsChange.routerIdentity) {
       unawaited(_detection.refresh());
     }
@@ -221,6 +231,16 @@ class _MainShellState extends State<MainShell>
     if (mounted) {
       setState(() {
         _showConsoleButton = prefs.getBool('show_console_button') ?? false;
+        final web =
+            prefs.getBool(ConnectionPanelPreferences.useZashboardTabsKey) ??
+                false;
+        if (_web != web) {
+          _web = web;
+          _tabRevision++;
+          _proxySettled = false;
+          _visitedTabs
+              .removeWhere((i) => (i == 1 || i == 2) && i != _currentIndex);
+        }
       });
       _syncWebPanelTabState();
       _scheduleWarmup();
@@ -230,7 +250,7 @@ class _MainShellState extends State<MainShell>
   Future<void> _syncAfterTabChange(
       int previousIndex, int index, int revision) async {
     try {
-      if (_tool.supportsWebPanels && (previousIndex == 1 || index == 2)) {
+      if (_webEnabled && (previousIndex == 1 || index == 2)) {
         try {
           await WebPanelSync.instance
               .save()
@@ -244,11 +264,11 @@ class _MainShellState extends State<MainShell>
       if (!mounted || _tabRevision != revision || _currentIndex != index) {
         return;
       }
-      if (index == 1 && _tool.supportsWebPanels) {
+      if (index == 1 && _webEnabled) {
         await WebPanelSync.instance
             .reload()
             .timeout(const Duration(seconds: 3));
-      } else if (index == 2 && _tool.supportsWebPanels) {
+      } else if (index == 2 && _webEnabled) {
         await WebPanelSync.instance
             .reloadConnections()
             .timeout(const Duration(seconds: 3));
@@ -269,18 +289,25 @@ class _MainShellState extends State<MainShell>
           detectionSession: _detection),
       if (!_tool.supportsWebPanels || !_visitedTabs.contains(1))
         const SizedBox.shrink()
-      else
+      else if (_web)
         ProxyPage(
-          key: ValueKey(('proxy', _deviceViewEpoch)),
-          asTab: true,
-          onSettled: () => _proxyPanelSettled(epoch),
-        ),
+            key: ValueKey(('web-proxy', epoch)),
+            asTab: true,
+            onSettled: () => _proxyPanelSettled(epoch))
+      else
+        NativeProxies(
+            key: ValueKey(('proxy', epoch)),
+            active:
+                _currentIndex == 1 && _routeVisible && _resumeState.foreground),
       if (!_tool.supportsWebPanels || !_visitedTabs.contains(2))
         const SizedBox.shrink()
+      else if (_web)
+        ConnectionsPage(key: ValueKey(('web-connections', epoch)))
       else
-        ConnectionsPage(
-          key: ValueKey(('connections', _deviceViewEpoch)),
-        ),
+        NativeConnections(
+            key: ValueKey(('connections', epoch)),
+            active:
+                _currentIndex == 2 && _routeVisible && _resumeState.foreground),
       if (_visitedTabs.contains(3))
         SettingsPage(active: _currentIndex == 3)
       else
@@ -291,37 +318,43 @@ class _MainShellState extends State<MainShell>
   @override
   Widget build(BuildContext context) {
     AppLocaleScope.watch(context);
-    return Scaffold(
-      // The visible page owns keyboard insets; do not consume them twice.
-      resizeToAvoidBottomInset: false,
-      body: IndexedStack(
-        index: _currentIndex,
-        children: [
-          for (final (index, page) in _pages.indexed)
-            TickerMode(enabled: index == _currentIndex, child: page),
-        ],
-      ),
-      bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
-          ? null
-          : AppBottomNavigationBar(
-              currentIndex: _currentIndex,
-              showProxyTabs: _tool.supportsWebPanels,
-              onTap: (index) {
-                FocusManager.instance.primaryFocus?.unfocus();
-                if (index == _currentIndex) return;
-                final previousIndex = _currentIndex;
-                final revision = ++_tabRevision;
-                setState(() {
-                  _currentIndex = index;
-                  _visitedTabs.add(index);
-                });
-                _syncWebPanelTabState();
-                _scheduleWarmup();
-                // A hidden WKWebView can suspend JavaScript. Never lock navigation
-                // while waiting for its preferences or controller requests.
-                unawaited(_syncAfterTabChange(previousIndex, index, revision));
-              },
-            ),
-    );
+    return ValueListenableBuilder(
+        valueListenable: Appearance.current,
+        builder: (context, style, _) => Scaffold(
+              extendBody: style.floating &&
+                  (!_webEnabled || _currentIndex == 0 || _currentIndex == 3),
+              // The visible page owns keyboard insets; do not consume them twice.
+              resizeToAvoidBottomInset: false,
+              body: TabTransition(
+                motion: style.motion,
+                index: _currentIndex,
+                stationaryTab: _tool.supportsWebPanels && !_web ? 1 : null,
+                children: [
+                  for (final (index, page) in _pages.indexed)
+                    TickerMode(enabled: index == _currentIndex, child: page),
+                ],
+              ),
+              bottomNavigationBar: MediaQuery.viewInsetsOf(context).bottom > 0
+                  ? null
+                  : AppBottomNavigationBar(
+                      currentIndex: _currentIndex,
+                      showProxyTabs: _tool.supportsWebPanels,
+                      onTap: (index) {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                        if (index == _currentIndex) return;
+                        final previous = _currentIndex;
+                        setState(() {
+                          _currentIndex = index;
+                          _visitedTabs.add(index);
+                        });
+                        if (_webEnabled) {
+                          _syncWebPanelTabState();
+                          _scheduleWarmup();
+                          unawaited(_syncAfterTabChange(
+                              previous, index, ++_tabRevision));
+                        }
+                      },
+                    ),
+            ));
   }
 }

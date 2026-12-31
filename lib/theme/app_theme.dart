@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+
+import 'appearance.dart';
 
 abstract final class AppControlLayout {
   static const touchTarget = 48.0;
@@ -11,6 +14,22 @@ abstract final class AppControlLayout {
   static const rowGap = 12.0;
   static const inset = 16.0;
   static const sectionGap = 24.0;
+  static const buttonRadius = BorderRadius.all(Radius.circular(12));
+  static const buttonShape = RoundedRectangleBorder(borderRadius: buttonRadius);
+  static const buttonShapeProperty =
+      WidgetStatePropertyAll<OutlinedBorder>(buttonShape);
+  static const groupRadius = BorderRadius.all(Radius.circular(18));
+  static const groupShape = RoundedRectangleBorder(borderRadius: groupRadius);
+  static const pageTitle =
+      TextStyle(fontSize: 17, height: 1.3, fontWeight: FontWeight.w600);
+  static const heading =
+      TextStyle(fontSize: 16, height: 1.32, fontWeight: FontWeight.w600);
+
+  static BoxDecoration group(Color surface) => BoxDecoration(
+      color: surface,
+      borderRadius: groupRadius,
+      // Preserve content offsets when the group has no visible stroke.
+      border: Border.all(color: Colors.transparent, width: 0.5));
 }
 
 @immutable
@@ -40,29 +59,29 @@ class AppPalette extends ThemeExtension<AppPalette> {
   });
 
   static const light = AppPalette(
-    pageBackground: Color(0xFFF5F5F5),
+    pageBackground: Color(0xFFF3F5F9),
     surface: Color(0xFFFFFFFF),
-    inputBackground: Color(0xFFEEEEEE),
-    textPrimary: Color(0xFF1C1B1F),
-    textSecondary: Color(0xFF6E6E6E),
-    textDisabled: Color(0xFFBDBDBD),
-    border: Color(0xFFE0E0E0),
-    success: Color(0xFF1D9E75),
-    warning: Color(0xFFD88400),
-    error: Color(0xFFE24B4A),
+    inputBackground: Color(0xFFEEF1F6),
+    textPrimary: Color(0xFF1B2029),
+    textSecondary: Color(0xFF555F70),
+    textDisabled: Color(0xFF868D99),
+    border: Color(0xFFDBE0E9),
+    success: Color(0xFF107455),
+    warning: Color(0xFF936000),
+    error: Color(0xFFB43540),
   );
 
   static const dark = AppPalette(
-    pageBackground: Color(0xFF121212),
-    surface: Color(0xFF1E1E1E),
-    inputBackground: Color(0xFF121212),
-    textPrimary: Color(0xFFE1E1E1),
-    textSecondary: Color(0xFF9E9E9E),
-    textDisabled: Color(0xFF555555),
-    border: Color(0xFF2C2C2C),
-    success: Color(0xFF4BB890),
-    warning: Color(0xFFF6B94B),
-    error: Color(0xFFFF6B68),
+    pageBackground: Color(0xFF111419),
+    surface: Color(0xFF23262C),
+    inputBackground: Color(0xFF30343B),
+    textPrimary: Color(0xFFF4F5F8),
+    textSecondary: Color(0xFFB2BBCB),
+    textDisabled: Color(0xFF868E9D),
+    border: Color(0xFF424751),
+    success: Color(0xFF77D7B4),
+    warning: Color(0xFFF2C36F),
+    error: Color(0xFFFFA9AE),
   );
 
   static AppPalette of(BuildContext context) {
@@ -116,10 +135,135 @@ class AppPalette extends ThemeExtension<AppPalette> {
   }
 }
 
+enum AppRipple {
+  filled,
+  outlined,
+  plain,
+  row;
+
+  Color color(ColorScheme scheme) {
+    final dark = scheme.brightness == Brightness.dark;
+    return switch (this) {
+      filled => (dark ? Colors.black : Colors.white).withValues(alpha: .17),
+      outlined => scheme.primary.withValues(alpha: dark ? .12 : .08),
+      plain => scheme.onSurface.withValues(alpha: .08),
+      row => (dark ? Colors.white : Colors.black).withValues(alpha: .07),
+    };
+  }
+
+  InteractiveInkFeatureFactory factory(ColorScheme scheme, bool enabled) =>
+      enabled ? AppRippleFactory(color(scheme)) : NoSplash.splashFactory;
+
+  ButtonStyle apply(ButtonStyle style, ColorScheme scheme, bool enabled) {
+    return style.copyWith(
+      enableFeedback: false,
+      splashFactory: factory(scheme, enabled),
+      // Flutter uses the pressed overlay for both the highlight and the ink.
+      // The factory owns the ink tint so the entire control never flashes.
+      overlayColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.pressed)
+              ? Colors.transparent
+              : style.overlayColor?.resolve(states)),
+    );
+  }
+}
+
+class AppRippleFactory extends InteractiveInkFeatureFactory {
+  const AppRippleFactory(this.tint);
+  final Color tint;
+
+  @override
+  InteractiveInkFeature create({
+    required MaterialInkController controller,
+    required RenderBox referenceBox,
+    required Offset position,
+    required Color color,
+    required TextDirection textDirection,
+    bool containedInkWell = false,
+    RectCallback? rectCallback,
+    BorderRadius? borderRadius,
+    ShapeBorder? customBorder,
+    double? radius,
+    VoidCallback? onRemoved,
+  }) =>
+      _ControlRipple(
+        controller: controller,
+        referenceBox: referenceBox,
+        tint: tint,
+        position: position,
+        textDirection: textDirection,
+        clip: rectCallback ?? () => Offset.zero & referenceBox.size,
+        border: customBorder,
+        corners: borderRadius ?? BorderRadius.zero,
+        onRemoved: onRemoved,
+      );
+}
+
+class _ControlRipple extends InteractiveInkFeature {
+  _ControlRipple({
+    required super.controller,
+    required super.referenceBox,
+    required this.tint,
+    required super.onRemoved,
+    required this.position,
+    required this.textDirection,
+    required this.clip,
+    required this.border,
+    required this.corners,
+  }) : super(color: tint) {
+    _progress = AnimationController(
+      vsync: controller.vsync,
+      duration: const Duration(milliseconds: 240),
+    )
+      ..addListener(controller.markNeedsPaint)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed) dispose();
+      });
+    controller.addInkFeature(this);
+    _progress.forward();
+  }
+
+  // InkWell may reset the inherited color to its transparent overlay on rebuild.
+  final Color tint;
+  final Offset position;
+  final TextDirection textDirection;
+  final RectCallback clip;
+  final ShapeBorder? border;
+  final BorderRadius corners;
+  late final AnimationController _progress;
+
+  @override
+  void paintFeature(Canvas canvas, Matrix4 transform) {
+    final t = _progress.value;
+    final bounds = clip();
+    final delta = position - bounds.center;
+    final reach = Offset(delta.dx.abs() + bounds.width / 2,
+            delta.dy.abs() + bounds.height / 2)
+        .distance;
+    paintInkCircle(
+      canvas: canvas,
+      transform: transform,
+      paint: Paint()..color = tint.withValues(alpha: tint.a * (1 - t)),
+      center: position,
+      radius: reach * Curves.easeOutQuad.transform(t),
+      textDirection: textDirection,
+      customBorder: border,
+      borderRadius: corners,
+      clipCallback: clip,
+    );
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
+}
+
 /// Centralizes the native app's semantic colors and component behavior.
 abstract final class AppTheme {
-  static const Color lightPrimary = Color(0xFF1A73E8);
-  static const Color darkPrimary = Color(0xFF438FD1);
+  static Color get lightPrimary => light().colorScheme.primary;
+  static Color get darkPrimary => dark().colorScheme.primary;
 
   static ThemeMode modeFromPreference(Object? value) => switch (value) {
         'light' => ThemeMode.light,
@@ -127,37 +271,67 @@ abstract final class AppTheme {
         _ => ThemeMode.system,
       };
 
-  static ThemeData light() => _build(
-        brightness: Brightness.light,
-        primary: lightPrimary,
-        palette: AppPalette.light,
-      );
+  static final _cache = <(TargetPlatform, Brightness, bool), ThemeData>{};
 
-  static ThemeData dark() => _build(
-        brightness: Brightness.dark,
-        primary: darkPrimary,
-        palette: AppPalette.dark,
-      );
+  static ThemeData light([Appearance appearance = const Appearance()]) =>
+      _resolve(Brightness.light, appearance);
 
-  static ThemeData _build({
-    required Brightness brightness,
-    required Color primary,
-    required AppPalette palette,
-  }) {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: primary,
+  static ThemeData dark([Appearance appearance = const Appearance()]) =>
+      _resolve(Brightness.dark, appearance);
+
+  static ThemeData _resolve(Brightness brightness, Appearance appearance) {
+    final dark = brightness == Brightness.dark;
+    final black = dark && appearance.black;
+    final key = (defaultTargetPlatform, brightness, black);
+    final cached = _cache.remove(key);
+    if (cached != null) return _cache[key] = cached;
+    if (_cache.length >= 16) _cache.remove(_cache.keys.first);
+    return _cache[key] = _build(brightness, black);
+  }
+
+  static ThemeData _build(Brightness brightness, bool black) {
+    final generated = ColorScheme.fromSeed(
+      seedColor: Appearance.defaultBlue,
       brightness: brightness,
-    ).copyWith(
-      primary: primary,
-      surface: palette.surface,
-      onSurface: palette.textPrimary,
-      outline: palette.border,
-      error: brightness == Brightness.light
-          ? const Color(0xffbd3232)
-          : palette.error,
-      onError: brightness == Brightness.light ? Colors.white : Colors.black,
+      primary: Appearance.defaultBlue,
       onPrimary: Colors.white,
     );
+    final dark = brightness == Brightness.dark;
+    final neutral = dark ? AppPalette.dark : AppPalette.light;
+    final card = dark ? const Color(0xff202125) : Colors.white;
+    final page = black
+        ? Colors.black
+        : dark
+            ? const Color(0xff111215)
+            : const Color(0xfff3f5f8);
+    final button = dark ? const Color(0xff2e3035) : const Color(0xfff1f3f6);
+    final block = dark ? const Color(0xff282a2f) : const Color(0xfff4f5f7);
+    final selected = Color.alphaBlend(
+        generated.normalAction.fill.withValues(alpha: dark ? .18 : .12), block);
+    final palette = neutral.copyWith(
+      pageBackground: page,
+      surface: card,
+      inputBackground: block,
+      textPrimary: generated.onSurface,
+      textSecondary: generated.onSurfaceVariant,
+      textDisabled:
+          Color.alphaBlend(generated.onSurface.withValues(alpha: .38), card),
+      border: dark ? const Color(0xff393b41) : const Color(0xffe6e9ed),
+      error: generated.error,
+    );
+    final floating = dark ? block : card;
+    final colorScheme = generated.copyWith(
+      surface: card,
+      surfaceContainerLowest: page,
+      surfaceContainerLow: card,
+      surfaceContainer: block,
+      surfaceContainerHigh: button,
+      primaryContainer: selected,
+      onPrimaryContainer: dark ? Colors.blue.shade200 : Colors.blue.shade800,
+    );
+    final primary = colorScheme.primary;
+    final fill = colorScheme.normalAction.fill;
+    final ink = colorScheme.normalAction.onFill;
     final base = ThemeData(
       brightness: brightness,
       colorScheme: colorScheme,
@@ -168,25 +342,47 @@ abstract final class AppTheme {
       borderSide: BorderSide(color: palette.border),
     );
 
+    final buttonBackground = WidgetStateProperty.resolveWith<Color>((states) =>
+        states.contains(WidgetState.disabled)
+            ? palette.textPrimary.withValues(alpha: .10)
+            : fill);
+    final buttonForeground = WidgetStateProperty.resolveWith<Color>((states) =>
+        states.contains(WidgetState.disabled) ? palette.textDisabled : ink);
     return base.copyWith(
-      splashColor: primary.withValues(
-        alpha: brightness == Brightness.dark ? 0.08 : 0.12,
-      ),
-      highlightColor: primary.withValues(
-        alpha: brightness == Brightness.dark ? 0.045 : 0.08,
-      ),
+      splashFactory: AppRipple.row.factory(colorScheme, true),
+      splashColor: AppRipple.row.color(colorScheme),
+      highlightColor: Colors.transparent,
       hoverColor: primary.withValues(
         alpha: brightness == Brightness.dark ? 0.055 : 0.08,
       ),
       focusColor: primary.withValues(
         alpha: brightness == Brightness.dark ? 0.08 : 0.12,
       ),
+      disabledColor: palette.textDisabled,
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: primary,
+        selectionColor: primary.withValues(alpha: .24),
+        selectionHandleColor: primary,
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: floating,
+        modalBackgroundColor: floating,
+        surfaceTintColor: Colors.transparent,
+        dragHandleColor: palette.textDisabled,
+      ),
       scaffoldBackgroundColor: palette.pageBackground,
       extensions: <ThemeExtension<dynamic>>[palette],
-      textTheme: base.textTheme.apply(
-        bodyColor: palette.textPrimary,
-        displayColor: palette.textPrimary,
-      ),
+      textTheme: base.textTheme
+          .copyWith(
+            titleSmall: AppControlLayout.heading,
+            bodyLarge: const TextStyle(fontSize: 16, height: 1.32),
+            bodyMedium: const TextStyle(fontSize: 15, height: 1.34),
+            bodySmall: const TextStyle(fontSize: 13, height: 1.38),
+          )
+          .apply(
+            bodyColor: palette.textPrimary,
+            displayColor: palette.textPrimary,
+          ),
       primaryTextTheme: base.primaryTextTheme.apply(
         bodyColor: palette.textPrimary,
         displayColor: palette.textPrimary,
@@ -196,7 +392,8 @@ abstract final class AppTheme {
       cardColor: palette.surface,
       canvasColor: palette.surface,
       dialogTheme: DialogThemeData(
-        backgroundColor: palette.surface,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor: floating,
         titleTextStyle: base.textTheme.titleLarge?.copyWith(
           color: palette.textPrimary,
           fontWeight: FontWeight.w600,
@@ -206,6 +403,9 @@ abstract final class AppTheme {
         ),
       ),
       appBarTheme: AppBarTheme(
+        scrolledUnderElevation: 0,
+        titleTextStyle:
+            AppControlLayout.pageTitle.copyWith(color: palette.textPrimary),
         backgroundColor: palette.pageBackground,
         foregroundColor: palette.textPrimary,
         surfaceTintColor: Colors.transparent,
@@ -213,10 +413,8 @@ abstract final class AppTheme {
       cardTheme: CardThemeData(
         color: palette.surface,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(color: palette.border),
-        ),
+        elevation: 0,
+        shape: AppControlLayout.groupShape,
       ),
       listTileTheme: ListTileThemeData(
         enableFeedback: false,
@@ -226,25 +424,13 @@ abstract final class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: ButtonStyle(
           enableFeedback: false,
-          backgroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.disabled)) {
-              return primary.withValues(alpha: 0.42);
-            }
-            return primary;
-          }),
-          foregroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.disabled)) {
-              return colorScheme.onPrimary.withValues(alpha: 0.68);
-            }
-            return colorScheme.onPrimary;
-          }),
+          backgroundColor: buttonBackground,
+          foregroundColor: buttonForeground,
           elevation: const WidgetStatePropertyAll(0),
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           ),
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
+          shape: AppControlLayout.buttonShapeProperty,
           textStyle: const WidgetStatePropertyAll(
             TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
           ),
@@ -252,27 +438,24 @@ abstract final class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
+          shape: AppControlLayout.buttonShape,
           enableFeedback: false,
-          foregroundColor: primary,
+          foregroundColor: colorScheme.normalAction.text,
           disabledForegroundColor: palette.textDisabled,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: ButtonStyle(
           enableFeedback: false,
-          foregroundColor: WidgetStateProperty.resolveWith((states) =>
-              states.contains(WidgetState.disabled)
-                  ? palette.textDisabled
-                  : primary),
-          side: WidgetStateProperty.resolveWith((states) => BorderSide(
-                color: states.contains(WidgetState.disabled)
-                    ? palette.textDisabled
-                    : primary,
-              )),
+          backgroundColor: buttonBackground,
+          foregroundColor: buttonForeground,
+          shape: AppControlLayout.buttonShapeProperty,
+          side: const WidgetStatePropertyAll(BorderSide.none),
         ),
       ),
       iconButtonTheme: const IconButtonThemeData(
-        style: ButtonStyle(enableFeedback: false),
+        style: ButtonStyle(
+            enableFeedback: false, shape: AppControlLayout.buttonShapeProperty),
       ),
       checkboxTheme: const CheckboxThemeData(splashRadius: 8),
       switchTheme: SwitchThemeData(
@@ -281,9 +464,7 @@ abstract final class AppTheme {
           final disabled = states.contains(WidgetState.disabled);
           final selected = states.contains(WidgetState.selected);
           if (selected) {
-            return disabled
-                ? colorScheme.onPrimary.withValues(alpha: 0.55)
-                : colorScheme.onPrimary;
+            return disabled ? ink.withValues(alpha: 0.55) : ink;
           }
           return disabled
               ? palette.textDisabled.withValues(alpha: 0.7)
@@ -293,7 +474,7 @@ abstract final class AppTheme {
           final disabled = states.contains(WidgetState.disabled);
           final selected = states.contains(WidgetState.selected);
           if (selected) {
-            return primary.withValues(alpha: disabled ? 0.15 : 0.32);
+            return disabled ? palette.textDisabled.withValues(alpha: .4) : fill;
           }
           return palette.inputBackground.withValues(alpha: disabled ? 0.55 : 1);
         }),
@@ -301,7 +482,7 @@ abstract final class AppTheme {
           final disabled = states.contains(WidgetState.disabled);
           final selected = states.contains(WidgetState.selected);
           if (selected) {
-            return primary.withValues(alpha: disabled ? 0.42 : 1);
+            return disabled ? fill.withValues(alpha: 0.42) : fill;
           }
           return (disabled ? palette.textDisabled : palette.textSecondary)
               .withValues(alpha: disabled ? 0.55 : 0.75);
@@ -352,4 +533,27 @@ abstract final class AppTheme {
       ),
     );
   }
+}
+
+typedef ActionPalette = ({Color fill, Color onFill, Color text});
+
+extension ActionColors on ColorScheme {
+  Color get controlInk => onPrimary;
+
+  // Bright blue is a fill. Small text on light surfaces needs a deeper tone.
+  Color get accentInk =>
+      brightness == Brightness.light ? const Color(0xff0866bc) : primary;
+  Color get successGreen => Colors.green;
+  Color get sliderFill => brightness == Brightness.dark
+      ? const Color(0xff404248)
+      : const Color(0xffe7e9ed);
+  ActionPalette get normalAction =>
+      (fill: primary, onFill: onPrimary, text: primary);
+  ActionPalette get restartAction => (
+        fill: Colors.orange,
+        onFill: Colors.white,
+        text: Colors.orange,
+      );
+  ActionPalette get deleteAction =>
+      (fill: Colors.red, onFill: Colors.white, text: error);
 }

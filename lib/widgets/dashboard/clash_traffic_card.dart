@@ -12,26 +12,19 @@ class ClashTrafficCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final cardBg = palette.surface, cardBorder = palette.border;
+    final healthyColor = Theme.of(context).colorScheme.successGreen;
+    final cardBg = palette.surface;
     final textPrimary = palette.textPrimary,
         textSecondary = palette.textSecondary;
     return Container(
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: cardBorder, width: 0.5),
-      ),
+      decoration: AppControlLayout.group(cardBg),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             dashboardCardTitle(DashboardCardId.traffic),
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: textPrimary,
-            ),
+            style: AppControlLayout.heading.copyWith(color: textPrimary),
           ),
           const SizedBox(height: 16),
           if (providers.isEmpty)
@@ -44,7 +37,7 @@ class ClashTrafficCard extends StatelessWidget {
 
             final Color barColor;
             barColor = switch (p.remainingLevel) {
-              ProviderTrafficLevel.healthy => palette.success,
+              ProviderTrafficLevel.healthy => healthyColor,
               ProviderTrafficLevel.warning => palette.warning,
               ProviderTrafficLevel.critical => palette.error,
             };

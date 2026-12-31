@@ -5,90 +5,146 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
-enum AppFeedbackTone { info, success, error }
+enum AppFeedbackTone { info, success, warning, error }
 
 abstract final class AppFeedback {
   static const normalDuration = Duration(seconds: 3);
   static const errorDuration = Duration(seconds: 6);
 
-  static int _generation = 0;
-  static Timer? _activeTimer;
-  static OverlayEntry? _activeEntry;
-  static VoidCallback? _activeEntryListener;
-  static GlobalKey<_AppFeedbackBannerState>? _activeBannerKey;
-
-  static void _detachEntryListener() {
-    final entry = _activeEntry;
-    final listener = _activeEntryListener;
-    if (entry != null && listener != null) entry.removeListener(listener);
-    _activeEntryListener = null;
-  }
-
-  static void _removeActive(int generation, {bool animate = false}) {
-    if (generation != _generation) return;
-    _activeTimer?.cancel();
-    _activeTimer = null;
-    final entry = _activeEntry;
-    final banner = _activeBannerKey?.currentState;
-    if (animate && banner != null) {
-      banner.hide().whenComplete(() {
-        if (generation != _generation || _activeEntry != entry) return;
-        _detachEntryListener();
-        entry?.remove();
-        _activeEntry = null;
-        _activeBannerKey = null;
-      });
-      return;
-    }
-    _detachEntryListener();
-    entry?.remove();
-    _activeEntry = null;
-    _activeBannerKey = null;
-  }
+  static final _stacks = Expando<_FeedbackStack>();
 
   static void showSnackBar(
     BuildContext context,
     String message, {
     AppFeedbackTone tone = AppFeedbackTone.info,
+    Object? noticeKey,
+    Duration? duration,
   }) {
     final palette = AppPalette.of(context);
     final accent = switch (tone) {
       AppFeedbackTone.info => Theme.of(context).colorScheme.primary,
       AppFeedbackTone.success => palette.success,
+      AppFeedbackTone.warning => palette.warning,
       AppFeedbackTone.error => palette.error,
     };
-    _removeActive(_generation);
-    final generation = ++_generation;
     final overlay = Overlay.of(context, rootOverlay: true);
-    final bannerKey = GlobalKey<_AppFeedbackBannerState>();
-    final entry = OverlayEntry(
-      builder: (overlayContext) => _AppFeedbackBanner(
-        key: bannerKey,
-        message: message,
-        tone: tone,
-        accent: accent,
-        backgroundColor: palette.surface,
-        textColor: palette.textPrimary,
-        borderColor: accent.withValues(alpha: 0.7),
-      ),
-    );
-    overlay.insert(entry);
-    _activeEntry = entry;
-    _activeBannerKey = bannerKey;
-    void handleEntryMount() {
-      if (entry.mounted || _activeEntry != entry) return;
-      _activeTimer?.cancel();
-      _activeTimer = null;
-      _detachEntryListener();
-      _activeEntry = null;
-      _activeBannerKey = null;
-    }
+    final stack = _stacks[overlay] ??= _FeedbackStack(overlay);
+    stack.show(noticeKey ?? Object(), message, tone, accent, palette, duration);
+  }
+}
 
-    _activeEntryListener = handleEntryMount;
-    entry.addListener(handleEntryMount);
-    _activeTimer = Timer(
-      tone == AppFeedbackTone.error ? errorDuration : normalDuration,
-      () => _removeActive(generation, animate: true),
+class _FeedbackStack {
+  _FeedbackStack(this.overlay);
+
+  final OverlayState overlay;
+  final notices = <Object, _FeedbackNotice>{};
+  OverlayEntry? entry;
+
+  void show(Object id, String message, AppFeedbackTone tone, Color accent,
+      AppPalette palette, Duration? duration) {
+    final notice = notices[id] ??= _FeedbackNotice();
+    notice.timer?.cancel();
+    notice.banner = _AppFeedbackBanner(
+      key: notice.key,
+      message: message,
+      tone: tone,
+      accent: accent,
+      backgroundColor: palette.surface,
+      textColor: palette.textPrimary,
+      borderColor: accent.withValues(alpha: .7),
+    );
+    notice.key.currentState?.show();
+    final current = entry;
+    if (current == null) {
+      late final OverlayEntry newEntry;
+      newEntry = OverlayEntry(
+          builder: (_) => _FeedbackStackView(stack: this, owner: newEntry));
+      entry = newEntry;
+      overlay.insert(newEntry);
+    } else {
+      current.markNeedsBuild();
+    }
+    late final Timer timer;
+    timer = Timer(
+      duration ??
+          (tone == AppFeedbackTone.error
+              ? AppFeedback.errorDuration
+              : AppFeedback.normalDuration),
+      () async {
+        await notice.key.currentState?.hide();
+        if (notices[id] != notice || !identical(notice.timer, timer)) return;
+        notices.remove(id);
+        if (notices.isEmpty) {
+          entry?.remove();
+          entry?.dispose();
+          entry = null;
+        } else {
+          entry?.markNeedsBuild();
+        }
+      },
+    );
+    notice.timer = timer;
+  }
+
+  void cancelTimers(OverlayEntry owner) {
+    if (!identical(owner, entry)) return;
+    for (final notice in notices.values) {
+      notice.timer?.cancel();
+    }
+    notices.clear();
+    entry = null;
+  }
+}
+
+class _FeedbackNotice {
+  final key = GlobalKey<_AppFeedbackBannerState>();
+  late _AppFeedbackBanner banner;
+  Timer? timer;
+}
+
+class _FeedbackStackView extends StatefulWidget {
+  const _FeedbackStackView({required this.stack, required this.owner});
+
+  final OverlayEntry owner;
+
+  final _FeedbackStack stack;
+
+  @override
+  State<_FeedbackStackView> createState() => _FeedbackStackViewState();
+}
+
+class _FeedbackStackViewState extends State<_FeedbackStackView> {
+  @override
+  void dispose() {
+    widget.stack.cancelTimers(widget.owner);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final keyboard = media.viewInsets.bottom;
+    final bottom = keyboard > 0 ? keyboard + 12 : media.viewPadding.bottom + 80;
+    final maxHeight = math.max(0.0, media.size.height - bottom - 12);
+    return Positioned(
+      left: media.size.width * .25,
+      right: 16,
+      bottom: bottom,
+      child: IgnorePointer(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SingleChildScrollView(
+            hitTestBehavior: HitTestBehavior.translucent,
+            reverse: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final notice in widget.stack.notices.values) notice.banner
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -137,7 +193,15 @@ class _AppFeedbackBannerState extends State<_AppFeedbackBanner>
     _controller.forward();
   }
 
-  Future<void> hide() => _controller.reverse();
+  void show() => _controller.forward();
+
+  Future<void> hide() async {
+    try {
+      await _controller.reverse().orCancel;
+    } on TickerCanceled {
+      // A keyed update may resume this notice before it leaves.
+    }
+  }
 
   @override
   void dispose() {
@@ -155,55 +219,59 @@ class _AppFeedbackBannerState extends State<_AppFeedbackBanner>
         media.size.height - restingBottom - media.size.height * 0.5 - 16;
     final maxBannerHeight = math.max(40.0, lowerHalfHeight);
 
-    return Positioned(
-      left: media.size.width * 0.25,
-      right: 16,
-      bottom: restingBottom,
-      child: SlideTransition(
-        position: _slide,
-        child: FadeTransition(
-          opacity: _fade,
-          child: Material(
-            key: const ValueKey('app_feedback_banner'),
-            color: widget.backgroundColor,
-            elevation: 6,
-            shadowColor: Colors.black.withValues(alpha: 0.24),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-              side: BorderSide(color: widget.borderColor),
-            ),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: maxBannerHeight),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 1),
-                      child: Icon(
-                        widget.tone == AppFeedbackTone.error
-                            ? Icons.error_outline_rounded
-                            : widget.tone == AppFeedbackTone.success
-                                ? Icons.check_circle_outline_rounded
-                                : Icons.info_outline_rounded,
-                        color: widget.accent,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        child: Text(
-                          widget.message,
-                          style: TextStyle(color: widget.textColor),
+    return SizeTransition(
+      sizeFactor: _fade,
+      alignment: Alignment.bottomCenter,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: SlideTransition(
+          position: _slide,
+          child: FadeTransition(
+            opacity: _fade,
+            child: Material(
+              key: const ValueKey('app_feedback_banner'),
+              color: widget.backgroundColor,
+              elevation: 6,
+              shadowColor: Colors.black.withValues(alpha: 0.24),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+                side: BorderSide(color: widget.borderColor),
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxBannerHeight),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Icon(
+                          widget.tone == AppFeedbackTone.error
+                              ? Icons.error_outline_rounded
+                              : widget.tone == AppFeedbackTone.warning
+                                  ? Icons.warning_amber_rounded
+                                  : widget.tone == AppFeedbackTone.success
+                                      ? Icons.check_circle_outline_rounded
+                                      : Icons.info_outline_rounded,
+                          color: widget.accent,
+                          size: 20,
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          child: Text(
+                            widget.message,
+                            style: TextStyle(color: widget.textColor),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

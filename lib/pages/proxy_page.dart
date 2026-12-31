@@ -1,3 +1,4 @@
+import '../features/web_panel/panel_recovery.dart';
 import '../widgets/app_buttons.dart';
 import '../widgets/app_popup.dart';
 import '../l10n/app_locale.dart';
@@ -6,9 +7,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -40,71 +39,60 @@ import '../theme/app_theme.dart';
 
 class ProxyPage extends StatefulWidget {
   final bool asTab;
+  final bool initialRules;
   final VoidCallback? onSettled;
-  const ProxyPage({super.key, this.asTab = false, this.onSettled});
+  const ProxyPage(
+      {super.key,
+      this.asTab = false,
+      this.initialRules = false,
+      this.onSettled});
 
   @override
   State<ProxyPage> createState() => _ProxyPageState();
 }
 
-class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
-  final _panelLoad = PanelLoadMonitor();
+class _ProxyPageState extends State<ProxyPage>
+    with WidgetsBindingObserver, PanelRecovery<ProxyPage> {
+  @override
+  final panelLoad = PanelLoadMonitor();
   bool _tablet = false;
   final _resumeState = WebPanelResumeState();
   Future<void>? _restarting;
-  bool _needsRecovery = false;
-  bool _resumePending = false;
-  Future<void>? _resuming;
 
   void _handlePanelLoad() {
     if (mounted) {
-      setState(() => _webViewReady = _panelLoad.ready);
-      if (_panelLoad.ready || _panelLoad.error != null) {
+      setState(() => panelReady = panelLoad.ready);
+      if (panelLoad.ready || panelLoad.error != null) {
         widget.onSettled?.call();
       }
     }
   }
 
-  Future<void> _recoverPanel() async {
-    if (ControllerConnectionState.instance.phase ==
-        ControllerConnectionPhase.restarting) {
-      return;
-    }
-    try {
-      await _restartLocalServer();
-      if (mounted &&
-          _controllerBridge?.isCurrentConnection == false &&
-          ControllerConnectionState.instance.phase !=
-              ControllerConnectionPhase.restarting) {
-        await _restartLocalServer();
-      }
-    } catch (_) {
-      // The load monitor presents the failure and a retry button.
-    }
-  }
-
   AssetHttpServer? _assetServer;
   FileHttpServer? _fileServer;
-  WebPanelControllerBridge? _controllerBridge;
+  @override
+  WebPanelControllerBridge? panelBridge;
   int _serverGeneration = 0;
   int _serverPort = 0;
   bool _serverStarted = false;
   String _targetUrl = '';
   String _clashQuery = '';
-  InAppWebViewController? _webViewController;
+  @override
+  InAppWebViewController? panelController;
 
   // Plugin callbacks can wrap the same native controller in different Dart
   // objects. Compare their shared platform controller to reject stale views.
   bool _isCurrentController(InAppWebViewController controller) =>
       _currentDevice &&
-      identical(controller.platform, _webViewController?.platform);
+      identical(controller.platform, panelController?.platform);
   bool _isDark = false;
   String _panelLanguage = '';
-  bool _webViewReady = false;
+  @override
+  bool panelReady = false;
   bool _coreSettingsImportInProgress = false;
   bool _importingSettings = false;
 
-  bool _showingRules = false;
+  late bool _showingRules = widget.initialRules;
 
   bool _updating = false;
   double _updateProgress = 0;
@@ -131,7 +119,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
     final store = ConnectionSettingsStore.instance;
     _deviceId = store.activeDevice?.id;
     _deviceGeneration = store.deviceGeneration;
-    _panelLoad.addListener(_handlePanelLoad);
+    panelLoad.addListener(_handlePanelLoad);
     WidgetsBinding.instance.addObserver(this);
     if (widget.asTab) {
       WebPanelSync.instance.register(
@@ -260,12 +248,12 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
     _themeUserScript = _buildThemeUserScript(_isDark);
     if (rebuild && changed && mounted) setState(() {});
 
-    if (_webViewController == null) return;
+    if (panelController == null) return;
     await _reapplyUserScripts();
     await _syncTheme(_isDark);
-    if (languageChanged && _webViewReady) {
-      if (mounted) setState(() => _webViewReady = false);
-      await _webViewController!.reload();
+    if (languageChanged && panelReady) {
+      if (mounted) setState(() => panelReady = false);
+      await panelController!.reload();
     }
   }
 
@@ -285,11 +273,11 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
   }
 
   Future<void> _restoreConnectionStateInPage() async {
-    final bridge = _controllerBridge;
-    if (_webViewController == null || bridge == null || _serverPort == 0) {
+    final bridge = panelBridge;
+    if (panelController == null || bridge == null || _serverPort == 0) {
       return;
     }
-    await _webViewController!.evaluateJavascript(
+    await panelController!.evaluateJavascript(
       source: WebPanelAuthScript.build(
         hostname: '127.0.0.1',
         port: _serverPort.toString(),
@@ -301,39 +289,38 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
 
   /// Rebuild document-start scripts together so none are lost on reload.
   Future<void> _reapplyUserScripts() async {
-    if (_webViewController == null) return;
-    await _webViewController!.removeAllUserScripts();
-    await _webViewController!.addUserScript(userScript: _noSwScript);
-    await _webViewController!.addUserScript(
+    if (panelController == null) return;
+    await panelController!.removeAllUserScripts();
+    await panelController!.addUserScript(userScript: _noSwScript);
+    await panelController!.addUserScript(
       userScript: _coreSettingsSyncScript,
     );
-    await _webViewController!.addUserScript(
+    await panelController!.addUserScript(
       userScript: _authStateCleanupScript,
     );
     if (_restoreUserScript != null) {
-      await _webViewController!.addUserScript(userScript: _restoreUserScript!);
+      await panelController!.addUserScript(userScript: _restoreUserScript!);
     }
-    await _webViewController!.addUserScript(userScript: _nativeScrollScript);
+    await panelController!.addUserScript(userScript: _nativeScrollScript);
     if (_tablet) {
-      await _webViewController!.addUserScript(userScript: _tabletLayoutScript);
+      await panelController!.addUserScript(userScript: _tabletLayoutScript);
     }
     if (_connectionViewScript != null) {
-      await _webViewController!
-          .addUserScript(userScript: _connectionViewScript!);
+      await panelController!.addUserScript(userScript: _connectionViewScript!);
     }
     if (_connectionUserScript != null) {
-      await _webViewController!.addUserScript(
+      await panelController!.addUserScript(
         userScript: _connectionUserScript!,
       );
     }
     if (_themeUserScript != null) {
-      await _webViewController!.addUserScript(userScript: _themeUserScript!);
+      await panelController!.addUserScript(userScript: _themeUserScript!);
     }
     if (Platform.isIOS) {
-      await _webViewController!.addUserScript(userScript: _flagFontScript);
+      await panelController!.addUserScript(userScript: _flagFontScript);
     }
-    if (widget.asTab) {
-      await _webViewController!.addUserScript(
+    if (widget.asTab || widget.initialRules) {
+      await panelController!.addUserScript(
         userScript: _docklessLayoutScript,
       );
     }
@@ -351,13 +338,14 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
       if (_connectionViewScript != null) _connectionViewScript!,
       if (_themeUserScript != null) _themeUserScript!,
       if (Platform.isIOS) _flagFontScript,
-      if (widget.asTab) _docklessLayoutScript,
+      if (widget.asTab || widget.initialRules) _docklessLayoutScript,
     ];
     return UnmodifiableListView(scripts);
   }
 
   UserScript get _tabletLayoutScript => UserScript(
-        source: WebPanelDeviceLayout.tablet(embedded: widget.asTab),
+        source: WebPanelDeviceLayout.tablet(
+            embedded: widget.asTab || widget.initialRules),
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
       );
 
@@ -433,11 +421,11 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
   }
 
   Future<void> _startLocalServer() async {
-    _panelLoad.begin();
+    panelLoad.begin();
     try {
       await _startLocalServerImpl();
     } catch (_) {
-      if (mounted) _panelLoad.fail('面板启动失败，请重试');
+      if (mounted) panelLoad.fail('面板启动失败，请重试');
     }
   }
 
@@ -456,7 +444,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
     final endpoint = ClashHostValidator.parseEndpoint(settings.host);
     if (!mounted || generation != _serverGeneration) return;
     if (endpoint == null) {
-      _panelLoad.fail('请先在设置页填写 Clash 地址');
+      panelLoad.fail('请先在设置页填写 Clash 地址');
       return;
     }
     final bridge = WebPanelControllerBridge(
@@ -477,14 +465,16 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
           downloadedPath,
           controllerBridge: bridge,
         );
-        await fileServer.start();
+        await fileServer.start(
+            origin: widget.asTab ? PanelOrigin.proxy : PanelOrigin.console);
         serverPort = fileServer.port;
       } else {
         assetServer = AssetHttpServer(
           WebPanelService.builtinAssetPath,
           controllerBridge: bridge,
         );
-        await assetServer.start();
+        await assetServer.start(
+            origin: widget.asTab ? PanelOrigin.proxy : PanelOrigin.console);
         serverPort = assetServer.port;
       }
       await StartupCacheMaintenance.instance.prepareWebView();
@@ -503,7 +493,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
 
     _assetServer = assetServer;
     _fileServer = fileServer;
-    _controllerBridge = bridge;
+    panelBridge = bridge;
     _serverPort = serverPort;
 
     _clashQuery = Uri(
@@ -542,8 +532,8 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     _serverGeneration++;
-    _panelLoad.removeListener(_handlePanelLoad);
-    _panelLoad.dispose();
+    panelLoad.removeListener(_handlePanelLoad);
+    panelLoad.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (widget.asTab) WebPanelSync.instance.unregister(owner: this);
     WebPanelSync.instance.unregisterWebView(this);
@@ -558,7 +548,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
   void _handleConnectionSettingsChanged() {
     if (!_currentDevice) {
       _serverGeneration++;
-      _webViewController = null;
+      panelController = null;
       _assetServer?.close();
       _fileServer?.close();
       return;
@@ -566,72 +556,73 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
     final change = ConnectionSettingsStore.instance.lastChange;
     if (change == ConnectionSettingsChange.controller ||
         change == ConnectionSettingsChange.reset) {
-      unawaited(_recoverPanel());
+      unawaited(recoverPanel());
     }
   }
 
   Future<void> _activatePanelUpdate() async {
     if ((!widget.asTab || WebPanelSync.instance.proxyTabActive)) {
-      await _restartLocalServer();
+      await restartLocalServer();
       return;
     }
     // Hidden WKWebViews may suspend JavaScript indefinitely. Retire the old
     // origin now and activate the installed resources when this page is shown.
     _serverGeneration++;
-    _webViewController = null;
-    _needsRecovery = true;
+    panelController = null;
+    needsRecovery = true;
     await _assetServer?.close();
     await _fileServer?.close();
     _assetServer = null;
     _fileServer = null;
-    _controllerBridge = null;
+    panelBridge = null;
     if (mounted) {
       setState(() {
         _serverStarted = false;
-        _webViewReady = false;
+        panelReady = false;
         _targetUrl = '';
       });
     }
   }
 
-  Future<void> _restartLocalServer() {
+  @override
+  Future<void> restartLocalServer() {
     return _restarting ??=
         _restartAndWait().whenComplete(() => _restarting = null);
   }
 
   Future<void> _restartAndWait() async {
-    _needsRecovery = false;
+    needsRecovery = false;
     await _saveLocalStorage()
         .timeout(const Duration(seconds: 2), onTimeout: () {});
     _serverGeneration++;
-    _webViewController = null;
+    panelController = null;
     await _assetServer?.close();
     await _fileServer?.close();
     _assetServer = null;
     _fileServer = null;
-    _controllerBridge = null;
+    panelBridge = null;
     _serverPort = 0;
     if (mounted) {
       setState(() {
         _serverStarted = false;
-        _webViewReady = false;
+        panelReady = false;
         _targetUrl = '';
       });
       await _startLocalServer();
-      await _panelLoad.waitUntilReady();
+      await panelLoad.waitUntilReady();
     }
   }
 
   Future<void> _reloadAfterImportedSettings() async {
-    if (!mounted || _webViewController == null) return;
+    if (!mounted || panelController == null) return;
     await _buildRestoreScript();
     await _reapplyUserScripts();
-    _panelLoad.begin();
-    await _webViewController!.reload();
+    panelLoad.begin();
+    await panelController!.reload();
   }
 
   Future<bool> _consumeCoreSettingsImport() async {
-    final controller = _webViewController;
+    final controller = panelController;
     if (controller == null || _coreSettingsImportInProgress) return false;
     _coreSettingsImportInProgress = true;
     try {
@@ -649,7 +640,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
             deviceId: _deviceId,
             expectedGeneration: _deviceId == null ? null : _deviceGeneration);
       } catch (error) {
-        debugPrint('[ProxyPage] 核心设置导入失败: $error');
+        debugPrint('[ProxyPage] 核心设置导入失败: ${error.runtimeType}');
       }
 
       if (mounted && imported != null && imported.acceptedCount > 0) {
@@ -674,12 +665,12 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      _resumePending = true;
+      resumePending = true;
       unawaited(_saveLocalStorage());
     }
     if (state == AppLifecycleState.resumed &&
         (!widget.asTab || WebPanelSync.instance.proxyTabActive)) {
-      unawaited(_resumePanel());
+      unawaited(resumePanel());
     }
   }
 
@@ -687,50 +678,17 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
     // Drop the stale native view before awaiting storage or server cleanup.
     // Reuse saved preferences; suspended JavaScript may never return.
     _serverGeneration++;
-    _webViewController = null;
-    _needsRecovery = true;
+    panelController = null;
+    needsRecovery = true;
     if (mounted) setState(() => _serverStarted = false);
-    _panelLoad.suspend();
-  }
-
-  Future<void> _resumePanel() => _resuming ??= (() async {
-        try {
-          await _checkResumedPanel();
-        } finally {
-          _resuming = null;
-        }
-      })();
-
-  Future<void> _checkResumedPanel() async {
-    if (!_resumePending && !_needsRecovery) return;
-    _resumePending = false;
-    final controller = _webViewController;
-    final bridge = _controllerBridge;
-    if (_panelLoad.error == null &&
-        _webViewReady &&
-        controller != null &&
-        bridge != null &&
-        bridge.isCurrentConnection) {
-      final healthy =
-          await WebPanelPageProbe.canResume(controller, bridge.secondaryPath);
-      if (!mounted ||
-          controller != _webViewController ||
-          bridge != _controllerBridge) {
-        return;
-      }
-      if (healthy) {
-        _needsRecovery = false;
-        return;
-      }
-    }
-    if (mounted) await _recoverPanel();
+    panelLoad.suspend();
   }
 
   /// Persist a sanitized snapshot of the current WebView storage.
   Future<void> _saveLocalStorage() async {
-    if (_webViewController == null) return;
+    if (panelController == null) return;
     try {
-      final result = await _webViewController!.evaluateJavascript(
+      final result = await panelController!.evaluateJavascript(
         source: r"""
         (function() {
           const obj = {};
@@ -753,20 +711,20 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
         if (_currentDevice) await prefs.setString(_prefLocalStorage, sanitized);
       }
     } catch (e) {
-      debugPrint('[ProxyPage] 保存 localStorage 失败: $e');
+      debugPrint('[ProxyPage] 保存 localStorage 失败: ${e.runtimeType}');
     }
   }
 
   /// Apply saved preferences to the existing page after the console closes.
   /// A healthy page can accept these changes without full navigation.
   Future<void> _reloadFromPrefs() async {
-    if (_resumePending || _resuming != null) await _resumePanel();
+    if (resumePending || resuming) await resumePanel();
     if (!mounted) return;
-    if (_needsRecovery || _panelLoad.error != null) {
-      await _recoverPanel();
+    if (needsRecovery || panelLoad.error != null) {
+      await recoverPanel();
       return;
     }
-    if (_webViewController == null) return;
+    if (panelController == null) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_prefLocalStorage);
@@ -774,7 +732,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return;
       final b64 = base64Encode(utf8.encode(raw));
-      await _webViewController!.evaluateJavascript(
+      await panelController!.evaluateJavascript(
         source: """
       (function(){try{
         const managedKeys = new Set([
@@ -837,7 +795,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
         tablet: _tablet,
         deviceId: _deviceId,
       );
-      await _webViewController!.evaluateJavascript(
+      await panelController!.evaluateJavascript(
         source: ConnectionPanelPreferences.script(content, tablet: _tablet),
       );
       // Keep the next document load consistent with the live preferences.
@@ -846,17 +804,17 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
       await _reapplyUserScripts();
       await _syncTheme(_isDark);
     } catch (e) {
-      debugPrint('[ProxyPage] _reloadFromPrefs 失败: $e');
+      debugPrint('[ProxyPage] _reloadFromPrefs 失败: ${e.runtimeType}');
     }
   }
 
   Future<void> _syncTheme(bool isDark) async {
-    if (_webViewController == null) return;
-    await _webViewController!.evaluateJavascript(
+    if (panelController == null) return;
+    await panelController!.evaluateJavascript(
       source: WebPanelScroll.buildScript(),
     );
     final language = AppLocaleController.instance.zashboardLanguage;
-    await _webViewController!.evaluateJavascript(
+    await panelController!.evaluateJavascript(
       source: WebPanelAppearanceScript.build(
         isDark: isDark,
         language: language,
@@ -867,8 +825,8 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
 
   /// Switch SPA hash routes without navigating to a new document.
   Future<void> _toggleView() async {
-    final controller = _webViewController;
-    if (controller == null || !_webViewReady) return;
+    final controller = panelController;
+    if (controller == null || !panelReady) return;
     final hash = _showingRules ? '#/proxies' : '#/rules';
     try {
       await controller.evaluateJavascript(
@@ -876,7 +834,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
       );
     } catch (_) {
       if (mounted && _isCurrentController(controller)) {
-        unawaited(_recoverPanel());
+        unawaited(recoverPanel());
       }
     }
   }
@@ -899,7 +857,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
 
   /// Route panel upgrade requests through the native update flow.
   void _injectInterceptor() {
-    _webViewController?.evaluateJavascript(
+    panelController?.evaluateJavascript(
       source: r"""
       (function() {
         if (window.__proxlyIntercepted) return;
@@ -930,7 +888,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
   }
 
   Future<void> _chooseSettingsImport() async {
-    if (_importingSettings || !_webViewReady) return;
+    if (_importingSettings || !panelReady) return;
     setState(() => _importingSettings = true);
     final generation = _serverGeneration;
     try {
@@ -940,7 +898,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
       if (source == ZashboardImportSource.file) {
         await _importZashboardConfig();
       } else {
-        final bridge = _controllerBridge;
+        final bridge = panelBridge;
         if (bridge == null) return;
         final raw = await ZashboardCoreSettings.read(Uri.parse(
             'http://127.0.0.1:$_serverPort${bridge.secondaryPath}/storage/zashboard'));
@@ -976,17 +934,11 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
   /// Imports data only; a .js extension never grants permission to execute code.
   Future<void> _importZashboardConfig() async {
     final generation = _serverGeneration;
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['json', 'js'],
-      withReadStream: true,
-    );
-    if (result == null || result.files.isEmpty) return;
-
     String raw;
     Map<dynamic, dynamic> decoded;
     try {
-      final bytes = await _readBoundedConfigFile(result.files.first);
+      final bytes = await ZashboardConfigValidator.pickFile(['json','js']);
+      if (bytes == null) return;
       raw = const Utf8Codec().decode(bytes);
       final value = jsonDecode(raw);
       if (value is! Map) {
@@ -1004,7 +956,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
     }
 
     if (!mounted || generation != _serverGeneration) return;
-    if (_webViewController == null) {
+    if (panelController == null) {
       _showImportSnack('面板尚未加载，请稍后再试', success: false);
       return;
     }
@@ -1044,23 +996,6 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
         success: false,
       );
     }
-  }
-
-  Future<Uint8List> _readBoundedConfigFile(PlatformFile file) async {
-    Stream<List<int>>? stream = file.readStream;
-    if (stream == null && file.path != null) {
-      stream = File(file.path!).openRead();
-    }
-    if (stream == null && file.bytes != null) {
-      stream = Stream.value(file.bytes!);
-    }
-    if (stream == null) {
-      throw const FormatException('读取文件失败');
-    }
-    return ZashboardConfigValidator.readBounded(
-      stream,
-      reportedSize: file.size,
-    );
   }
 
   void _showImportSnack(String msg, {required bool success}) {
@@ -1184,7 +1119,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
         leading: widget.asTab
             ? AppIconButton(
                 tooltip: tr(_showingRules ? '代理' : '规则'),
-                onPressed: _webViewReady ? _toggleView : null,
+                onPressed: panelReady ? _toggleView : null,
                 icon: SvgPicture.asset(
                   _showingRules
                       ? 'assets/icons/globe-alt.svg'
@@ -1204,7 +1139,11 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
                 },
               ),
         title: Text(
-          tr(widget.asTab ? (_showingRules ? '规则' : '代理') : '控制台'),
+          tr(widget.asTab
+              ? (_showingRules ? '规则' : '代理')
+              : widget.initialRules
+                  ? '规则'
+                  : '控制台'),
           style: TextStyle(
             color: textColor,
             fontSize: 16,
@@ -1218,7 +1157,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
             icon:
                 Icon(Icons.file_download_outlined, color: textColor, size: 22),
             tooltip: tr('导入配置'),
-            onPressed: _webViewReady ? _chooseSettingsImport : null,
+            onPressed: panelReady ? _chooseSettingsImport : null,
           ),
         ],
         bottom: PreferredSize(
@@ -1262,7 +1201,7 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
                       : NavigationActionPolicy.CANCEL;
                 },
                 onWebViewCreated: (c) async {
-                  _webViewController = c;
+                  panelController = c;
                   ConnectionPanelPreferences.instance.bind(
                     c,
                     tablet: _tablet,
@@ -1286,31 +1225,31 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
                   _retireSuspendedPage();
                   if (_resumeState.foreground &&
                       (!widget.asTab || WebPanelSync.instance.proxyTabActive)) {
-                    unawaited(_recoverPanel());
+                    unawaited(recoverPanel());
                   }
                 },
                 onReceivedError: (controller, request, error) {
                   if (_isCurrentController(controller) &&
                       request.isForMainFrame == true) {
-                    _panelLoad.fail('面板加载失败 (${error.type})，请重试');
+                    panelLoad.fail('面板加载失败 (${error.type})，请重试');
                   }
                 },
                 onReceivedHttpError: (controller, request, response) {
                   if (_isCurrentController(controller) &&
                       request.isForMainFrame == true) {
-                    _panelLoad.fail('面板加载失败 (HTTP ${response.statusCode})，请重试');
+                    panelLoad.fail('面板加载失败 (HTTP ${response.statusCode})，请重试');
                   }
                 },
                 onLoadStart: (controller, url) {
                   if (_isCurrentController(controller)) {
-                    _panelLoad.navigationStarted();
+                    panelLoad.navigationStarted();
                   }
                 },
                 onLoadStop: (controller, url) async {
                   _syncPanelRoute(controller, url);
                   if (!_isCurrentController(controller) ||
                       !mounted ||
-                      _panelLoad.error != null) {
+                      panelLoad.error != null) {
                     return;
                   }
                   try {
@@ -1319,21 +1258,21 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
                     if (await _consumeCoreSettingsImport()) return;
                     if (mounted &&
                         _isCurrentController(controller) &&
-                        _panelLoad.error == null) {
+                        panelLoad.error == null) {
                       await WebPanelPageProbe.waitUntilReady(
                         controller,
-                        _controllerBridge!.secondaryPath,
+                        panelBridge!.secondaryPath,
                       );
                       if (!mounted ||
                           !_isCurrentController(controller) ||
-                          _panelLoad.error != null) {
+                          panelLoad.error != null) {
                         return;
                       }
-                      _panelLoad.succeed();
+                      panelLoad.succeed();
                     }
                   } catch (error) {
                     if (mounted && _isCurrentController(controller)) {
-                      _panelLoad.fail(error is StateError
+                      panelLoad.fail(error is StateError
                           ? error.message.toString()
                           : '面板初始化失败，请重试');
                     }
@@ -1346,24 +1285,24 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
               child: PanelConnectionGate(
                 isActive: () =>
                     !widget.asTab || WebPanelSync.instance.proxyTabActive,
-                onRetry: _recoverPanel,
-                onUnavailable: () => _needsRecovery = true,
+                onRetry: recoverPanel,
+                onUnavailable: () => needsRecovery = true,
                 child: IgnorePointer(
-                  ignoring: _webViewReady,
+                  ignoring: panelReady,
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 260),
                     switchInCurve: Curves.easeOut,
                     switchOutCurve: Curves.easeOut,
-                    child: _webViewReady
+                    child: panelReady
                         ? const SizedBox.shrink(
                             key: ValueKey('proxy_panel_ready'))
-                        : _panelLoad.error != null
+                        : panelLoad.error != null
                             ? PanelErrorView(
-                                message: _panelLoad.error!,
+                                message: panelLoad.error!,
                                 isActive: () =>
                                     !widget.asTab ||
                                     WebPanelSync.instance.proxyTabActive,
-                                onRetry: _recoverPanel)
+                                onRetry: recoverPanel)
                             : _LoadingOverlay(
                                 isDark: _isDark, bgColor: bgColor),
                   ),
@@ -1428,7 +1367,9 @@ class _ProxyPageState extends State<ProxyPage> with WidgetsBindingObserver {
                     ),
                     child: Text(
                       tr(_updateMessage),
-                      style: const TextStyle(fontSize: 13, color: Colors.white),
+                      style: TextStyle(
+                          fontSize: 13,
+                          color: Theme.of(context).colorScheme.onError),
                     ),
                   ),
                 ),

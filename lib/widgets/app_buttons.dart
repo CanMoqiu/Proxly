@@ -3,11 +3,35 @@ import 'package:flutter/rendering.dart';
 
 import '../theme/app_theme.dart';
 
-enum AppButtonVariant { primary, secondary, text, caution, danger, dangerText }
+enum AppButtonVariant {
+  primary,
+  tonal,
+  secondary,
+  outlined,
+  text,
+  caution,
+  danger,
+  dangerText;
+
+  ActionPalette colors(ColorScheme scheme) => switch (this) {
+        caution => scheme.restartAction,
+        danger || dangerText => scheme.deleteAction,
+        _ => scheme.normalAction,
+      };
+}
+
+/// Keeps popup actions unfilled without changing their layout or callbacks.
+class PopupActionScope extends InheritedWidget {
+  const PopupActionScope({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PopupActionScope>() != null;
+
+  @override
+  bool updateShouldNotify(PopupActionScope oldWidget) => false;
+}
 
 class AppActionButton extends StatelessWidget {
-  static const _restartFill = Color(0xFFD97706);
-
   const AppActionButton({
     super.key,
     required this.onPressed,
@@ -33,51 +57,77 @@ class AppActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final restartFill = dark ? AppPalette.of(context).warning : _restartFill;
-    final restartText = dark ? Colors.black : Colors.white;
-    final riskStyle = switch (variant) {
-      AppButtonVariant.danger => FilledButton.styleFrom(
-          backgroundColor: scheme.error,
-          foregroundColor: scheme.onError,
-          disabledBackgroundColor: scheme.error.withValues(alpha: .42),
-          disabledForegroundColor: scheme.onError.withValues(alpha: .68)),
-      AppButtonVariant.caution => FilledButton.styleFrom(
-          backgroundColor: restartFill,
-          disabledBackgroundColor: restartFill.withValues(alpha: .42),
-          disabledForegroundColor: restartText.withValues(alpha: .68),
-          foregroundColor: restartText),
+    final colors = variant.colors(scheme);
+    final variantStyle = switch (variant) {
+      AppButtonVariant.outlined => ButtonStyle(
+          backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+          foregroundColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.disabled)
+                  ? theme.disabledColor
+                  : colors.text),
+          side: WidgetStateProperty.resolveWith((states) => BorderSide(
+              color: states.contains(WidgetState.disabled)
+                  ? theme.disabledColor
+                  : colors.text)),
+        ),
+      AppButtonVariant.tonal ||
+      AppButtonVariant.danger ||
+      AppButtonVariant.caution =>
+        FilledButton.styleFrom(
+            backgroundColor: colors.fill,
+            disabledBackgroundColor: scheme.onSurface.withValues(alpha: .10),
+            foregroundColor: colors.onFill,
+            disabledForegroundColor: AppPalette.of(context).textDisabled),
       AppButtonVariant.dangerText =>
-        TextButton.styleFrom(foregroundColor: scheme.error),
+        TextButton.styleFrom(foregroundColor: colors.text),
       _ => null,
     };
-    final providedStyle = (style ?? const ButtonStyle()).merge(riskStyle);
+    final providedStyle = (style ?? const ButtonStyle()).merge(variantStyle);
+    final popup = PopupActionScope.of(context);
     final buttonStyle = providedStyle.copyWith(
+      foregroundColor: popup
+          ? WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.disabled)) {
+                return AppPalette.of(context).textDisabled;
+              }
+              return colors.text;
+            })
+          : providedStyle.foregroundColor,
+      shape: AppControlLayout.buttonShapeProperty,
+      backgroundColor: popup
+          ? const WidgetStatePropertyAll(Colors.transparent)
+          : providedStyle.backgroundColor,
+      side: popup
+          ? const WidgetStatePropertyAll(BorderSide.none)
+          : providedStyle.side,
+      elevation:
+          popup ? const WidgetStatePropertyAll(0) : providedStyle.elevation,
+      textStyle: providedStyle.textStyle == null
+          ? null
+          : WidgetStateProperty.resolveWith((states) {
+              final text = providedStyle.textStyle!.resolve(states);
+              return text?.copyWith(
+                fontFamily:
+                    text.fontFamily ?? theme.textTheme.labelLarge?.fontFamily,
+              );
+            }),
       tapTargetSize:
           providedStyle.tapTargetSize ?? MaterialTapTargetSize.padded,
       visualDensity: providedStyle.visualDensity ?? VisualDensity.standard,
     );
-    final overlay = buttonStyle.overlayColor;
-    final effectiveStyle = showPressFeedback
-        ? buttonStyle.copyWith(enableFeedback: false)
-        : buttonStyle.copyWith(
-            enableFeedback: false,
-            splashFactory: NoSplash.splashFactory,
-            overlayColor: WidgetStateProperty.resolveWith((states) {
-              if (states.contains(WidgetState.pressed)) {
-                return Colors.transparent;
-              }
-              return overlay?.resolve(states);
-            }),
-          );
+    final side = buttonStyle.side?.resolve(const {});
+    final background = buttonStyle.backgroundColor?.resolve(const {});
+    final textOnly = variant == AppButtonVariant.text ||
+        variant == AppButtonVariant.dangerText;
+    final filled = background == null ? !textOnly : background.a > 0;
+    final ripple = filled
+        ? AppRipple.filled
+        : side?.style == BorderStyle.solid
+            ? AppRipple.outlined
+            : AppRipple.plain;
+    final effectiveStyle = ripple.apply(buttonStyle, scheme, showPressFeedback);
     final pressed = loading ? null : onPressed;
-    final indicatorColor = switch (variant) {
-      AppButtonVariant.primary => scheme.onPrimary,
-      AppButtonVariant.caution => restartText,
-      AppButtonVariant.danger => scheme.onError,
-      AppButtonVariant.dangerText => scheme.error,
-      _ => scheme.primary,
-    };
+    final indicatorColor = scheme.onSurface;
     final label = loading && icon == null
         ? Stack(
             alignment: Alignment.center,
@@ -114,6 +164,7 @@ class AppActionButton extends StatelessWidget {
           );
     return switch (variant) {
       AppButtonVariant.primary ||
+      AppButtonVariant.tonal ||
       AppButtonVariant.caution ||
       AppButtonVariant.danger =>
         FilledButton.icon(
@@ -122,7 +173,9 @@ class AppActionButton extends StatelessWidget {
           icon: leading,
           label: label,
         ),
-      AppButtonVariant.secondary => OutlinedButton.icon(
+      AppButtonVariant.outlined ||
+      AppButtonVariant.secondary =>
+        OutlinedButton.icon(
           onPressed: pressed,
           style: effectiveStyle,
           icon: leading,
@@ -185,6 +238,7 @@ class AppIconButton extends StatelessWidget {
     this.alignment,
     this.loading = false,
     this.loadingLabel,
+    this.showPressFeedback = true,
   });
 
   final VoidCallback? onPressed;
@@ -196,36 +250,48 @@ class AppIconButton extends StatelessWidget {
   final AlignmentGeometry? alignment;
   final bool loading;
   final String? loadingLabel;
+  final bool showPressFeedback;
 
   @override
   Widget build(BuildContext context) {
     final size = iconSize ?? AppControlLayout.icon;
     final avatar = icon is CircleAvatar ? icon as CircleAvatar : null;
     final badge = avatar != null;
+    final ripple =
+        badge || (style?.backgroundColor?.resolve(const {})?.a ?? 0) > 0
+            ? AppRipple.filled
+            : style?.side?.resolve(const {})?.style == BorderStyle.solid
+                ? AppRipple.outlined
+                : AppRipple.plain;
     final button = IconButton(
       enableFeedback: false,
       onPressed: loading ? null : onPressed,
       tooltip: tooltip,
-      style: (badge
-              ? const ButtonStyle(
-                  minimumSize: WidgetStatePropertyAll(Size.zero),
-                  fixedSize: WidgetStatePropertyAll(Size.square(28)),
-                  shape: WidgetStatePropertyAll(CircleBorder()),
-                )
-              : style ?? const ButtonStyle())
-          .copyWith(
-        enableFeedback: false,
-        backgroundColor: badge
-            ? WidgetStatePropertyAll(avatar.backgroundColor)
-            : style?.backgroundColor,
-        foregroundColor: badge
-            ? WidgetStatePropertyAll(avatar.foregroundColor)
-            : style?.foregroundColor,
-        tapTargetSize: badge
-            ? MaterialTapTargetSize.shrinkWrap
-            : style?.tapTargetSize ?? MaterialTapTargetSize.padded,
-        visualDensity: style?.visualDensity ?? VisualDensity.standard,
-      ),
+      style: ripple.apply(
+          (badge
+                  ? const ButtonStyle(
+                      minimumSize: WidgetStatePropertyAll(Size.zero),
+                      fixedSize: WidgetStatePropertyAll(Size.square(28)),
+                    )
+                  : style ?? const ButtonStyle())
+              .copyWith(
+            enableFeedback: false,
+            shape: badge
+                ? const WidgetStatePropertyAll(CircleBorder())
+                : AppControlLayout.buttonShapeProperty,
+            backgroundColor: badge
+                ? WidgetStatePropertyAll(avatar.backgroundColor)
+                : style?.backgroundColor,
+            foregroundColor: badge
+                ? WidgetStatePropertyAll(avatar.foregroundColor)
+                : style?.foregroundColor,
+            tapTargetSize: badge
+                ? MaterialTapTargetSize.shrinkWrap
+                : style?.tapTargetSize ?? MaterialTapTargetSize.padded,
+            visualDensity: style?.visualDensity ?? VisualDensity.standard,
+          ),
+          Theme.of(context).colorScheme,
+          showPressFeedback),
       iconSize: size,
       padding: badge ? EdgeInsets.zero : padding,
       alignment: badge ? Alignment.center : alignment,
@@ -275,65 +341,61 @@ class AppNavigationRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final primary = Theme.of(context).colorScheme.primary;
     final foreground =
         onTap == null ? palette.textDisabled : palette.textPrimary;
     return Semantics(
       button: true,
       enabled: onTap != null,
-      child: AppInkWell(
-        onTap: onTap,
-        child: Container(
-          constraints:
-              const BoxConstraints(minHeight: AppControlLayout.actionRowHeight),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppControlLayout.inset,
-            vertical: AppControlLayout.rowGap,
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: AppControlLayout.rowIconBox,
-                height: AppControlLayout.rowIconBox,
-                decoration: BoxDecoration(
-                  color: primary.withValues(alpha: .10),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(icon,
-                    size: AppControlLayout.compactIcon,
-                    color: onTap == null ? palette.textDisabled : primary),
+      child: Material(
+          type: MaterialType.transparency,
+          child: AppInkWell(
+            onTap: onTap,
+            child: Container(
+              constraints: const BoxConstraints(
+                  minHeight: AppControlLayout.actionRowHeight),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppControlLayout.inset,
+                vertical: AppControlLayout.rowGap,
               ),
-              const SizedBox(width: AppControlLayout.rowGap),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: foreground)),
-                    if (subtitle case final details?) ...[
-                      const SizedBox(height: 2),
-                      Text(details,
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: onTap == null
-                                  ? palette.textDisabled
-                                  : palette.textSecondary)),
-                    ],
-                  ],
-                ),
+              child: Row(
+                children: [
+                  AppFeatureIcon(
+                      enabled: onTap != null,
+                      builder: (color) => Icon(icon,
+                          size: AppControlLayout.compactIcon, color: color)),
+                  const SizedBox(width: AppControlLayout.rowGap),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title,
+                            style: TextStyle(
+                                fontSize: 15,
+                                height: 1.34,
+                                fontWeight: FontWeight.w500,
+                                color: foreground)),
+                        if (subtitle case final details?) ...[
+                          const SizedBox(height: 2),
+                          Text(details,
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  height: 1.38,
+                                  color: onTap == null
+                                      ? palette.textDisabled
+                                      : palette.textSecondary)),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: AppControlLayout.inlineGap),
+                  ExcludeSemantics(
+                      child: Icon(Icons.chevron_right_rounded,
+                          size: AppControlLayout.compactIcon,
+                          color: palette.textSecondary)),
+                ],
               ),
-              const SizedBox(width: AppControlLayout.inlineGap),
-              ExcludeSemantics(
-                  child: Icon(Icons.chevron_right_rounded,
-                      size: AppControlLayout.compactIcon,
-                      color: palette.textSecondary)),
-            ],
-          ),
-        ),
-      ),
+            ),
+          )),
     );
   }
 }
@@ -346,6 +408,7 @@ class AppInkWell extends StatelessWidget {
     this.borderRadius,
     this.canRequestFocus = true,
     this.onHighlightChanged,
+    this.ripple = AppRipple.row,
     this.showPressFeedback = true,
   });
 
@@ -354,6 +417,7 @@ class AppInkWell extends StatelessWidget {
   final BorderRadius? borderRadius;
   final bool canRequestFocus;
   final ValueChanged<bool>? onHighlightChanged;
+  final AppRipple ripple;
   final bool showPressFeedback;
 
   @override
@@ -363,8 +427,30 @@ class AppInkWell extends StatelessWidget {
         borderRadius: borderRadius,
         canRequestFocus: canRequestFocus,
         onHighlightChanged: onHighlightChanged,
-        splashFactory: showPressFeedback ? null : NoSplash.splashFactory,
-        highlightColor: showPressFeedback ? null : Colors.transparent,
+        splashFactory:
+            ripple.factory(Theme.of(context).colorScheme, showPressFeedback),
+        highlightColor: Colors.transparent,
         child: child,
       );
+}
+
+class AppFeatureIcon extends StatelessWidget {
+  const AppFeatureIcon({super.key, required this.builder, this.enabled = true});
+  final Widget Function(Color) builder;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = enabled
+        ? Theme.of(context).colorScheme.primary
+        : AppPalette.of(context).textDisabled;
+    return Container(
+        width: AppControlLayout.rowIconBox,
+        height: AppControlLayout.rowIconBox,
+        decoration: BoxDecoration(
+            color: ink.withValues(alpha: .10),
+            borderRadius: BorderRadius.circular(10)),
+        alignment: Alignment.center,
+        child: builder(ink));
+  }
 }

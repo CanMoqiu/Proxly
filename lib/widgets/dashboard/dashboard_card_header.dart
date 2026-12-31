@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/app_locale.dart';
 import '../../theme/app_theme.dart';
+import '../app_buttons.dart';
 import 'dashboard_card_titles.dart';
 
 class DashboardCardHeader extends StatelessWidget {
@@ -11,7 +12,6 @@ class DashboardCardHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
     final theme = Theme.of(context);
     final (icon, description) = switch (card) {
       DashboardCardId.status => (Icons.sensors_rounded, '控制器连接与内核信息'),
@@ -27,24 +27,14 @@ class DashboardCardHeader extends StatelessWidget {
     final iconKey = ValueKey('add_card_icon_${card.name}');
     return Row(
       children: [
-        Container(
-          width: AppControlLayout.rowIconBox,
-          height: AppControlLayout.rowIconBox,
-          decoration: BoxDecoration(
-            color: palette.inputBackground,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Center(
-            child: icon == null
+        AppFeatureIcon(
+            builder: (color) => icon == null
                 ? CustomPaint(
                     key: iconKey,
                     size: const Size.square(20),
-                    painter: _OverviewIconPainter(palette.textSecondary),
+                    painter: _OverviewIconPainter(color),
                   )
-                : Icon(icon,
-                    key: iconKey, size: 20, color: palette.textSecondary),
-          ),
-        ),
+                : Icon(icon, key: iconKey, size: 20, color: color)),
         const SizedBox(width: AppControlLayout.rowGap),
         Expanded(
           child: Column(
@@ -60,7 +50,7 @@ class DashboardCardHeader extends StatelessWidget {
               Text(
                 tr(description),
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: palette.textSecondary),
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               ),
             ],
           ),

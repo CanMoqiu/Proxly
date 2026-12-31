@@ -12,9 +12,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test('APK selection follows the running ABI, independent of asset order', () {
-    const arm = UpdateInfo(tag: 'v27.4.0', apkUrl: 'arm');
-    const x64 = UpdateInfo(tag: 'v27.4.0', apkUrl: 'x64');
-    const universal = UpdateInfo(tag: 'v27.4.0', apkUrl: 'universal');
+    final arm = UpdateInfo(tag: 'v27.4.0', apkUrl: 'arm', sha256: 'a' * 64);
+    final x64 = UpdateInfo(tag: 'v27.4.0', apkUrl: 'x64', sha256: 'a' * 64);
+    final universal =
+        UpdateInfo(tag: 'v27.4.0', apkUrl: 'universal', sha256: 'a' * 64);
     final assets = {
       'Proxly-Android-x86_64-27.4.apk': x64,
       'Proxly-Android-27.4.apk': universal,
@@ -25,6 +26,10 @@ void main() {
         UpdateService.selectAndroidAsset(assets, '27.4', 'x86_64',
             placeholder: true),
         x64);
+    assets['Proxly-Android-arm64-v8a-27.4.apk'] =
+        const UpdateInfo(tag: 'v27.4.0', apkUrl: 'arm');
+    expect(UpdateService.selectAndroidAsset(assets, '27.4', 'arm64-v8a'),
+        universal);
     assets.remove('Proxly-Android-arm64-v8a-27.4.apk');
     expect(UpdateService.selectAndroidAsset(assets, '27.4', 'arm64-v8a'),
         universal);
@@ -59,11 +64,22 @@ void main() {
         'assets': [
           {
             'name': 'app.$ext',
+            'digest': 'sha256:${'a' * 64}',
             'browser_download_url':
                 'https://github.com/CanMoqiu/Proxly/releases/download/$tag/app.$ext'
           }
         ]
       };
+
+  test('iOS ignores unrelated IPA assets even if there is only one', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    await http.runWithClient(() async {
+      expect(
+          await UpdateService.instance.checkForUpdate(silent: false), isNull);
+    },
+        () => MockClient((_) async =>
+            http.Response(jsonEncode([release('v27.4.0', ext: 'ipa')]), 200)));
+  });
 
   test('channels scan all pages by numeric version and isolate reminders',
       () async {
@@ -254,7 +270,9 @@ void main() {
                         'body': 'Updates',
                         'assets': [
                           {
-                            'name': 'Proxly-mobile-27.4.$ext',
+                            'name': ext == 'ipa'
+                                ? 'Proxly-iOS-27.4.ipa'
+                                : 'Proxly-mobile-27.4.apk',
                             'browser_download_url':
                                 'https://github.com/CanMoqiu/proxly/releases/download/v27.4.0/app.$ext',
                             'digest': 'sha256:${'a' * 64}',
@@ -311,7 +329,7 @@ void main() {
                 2 => http.Response('{"tag_name":"malformed"}', 200),
                 3 => http.Response(
                     '[{"tag_name":"v27.4.0","assets":[{"name":"Proxly-Android-27.4.apk",'
-                    '"browser_download_url":"https://github.com/CanMoqiu/Proxly/releases/download/v27.4.0/update.apk"}]}]',
+                    '"digest":"sha256:${'a' * 64}","browser_download_url":"https://github.com/CanMoqiu/Proxly/releases/download/v27.4.0/update.apk"}]}]',
                     200),
                 _ => http.Response('[{"tag_name":"v27.3.2"}]', 200),
               };

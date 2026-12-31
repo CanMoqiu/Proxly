@@ -8,6 +8,7 @@ import 'app_navigator.dart';
 import 'app_route_observer.dart';
 import 'l10n/app_locale.dart';
 import 'theme/app_theme.dart';
+import 'theme/appearance.dart';
 import 'widgets/app_startup.dart';
 import 'widgets/keyboard_focus_reveal.dart';
 import 'services/web_panel_service.dart';
@@ -22,6 +23,7 @@ void main() async {
     binding.platformDispatcher.views.first,
   );
   final prefs = await preferences;
+  await Appearance.restore(prefs);
   runApp(AppStartup(
     themeMode: AppTheme.modeFromPreference(prefs?.get('theme_mode')),
     showFloatingBall: prefs?.get('show_floating_ball') == true,
@@ -85,12 +87,15 @@ class _ProxlyAppState extends State<ProxlyApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    Appearance.current.addListener(_appearanceChanged);
     AppLocaleController.instance.addListener(_handleLanguageChanged);
     _themeMode = widget.initialThemeMode ?? ThemeMode.system;
     ProxlyApp.activeThemeMode = _themeMode;
     _showBall = widget.initialFloatingBall;
     if (widget.initialThemeMode == null) unawaited(_loadPrefs());
   }
+
+  void _appearanceChanged() => setState(() {});
 
   void _handleLanguageChanged() {
     if (mounted) setState(() {});
@@ -100,6 +105,7 @@ class _ProxlyAppState extends State<ProxlyApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    Appearance.current.removeListener(_appearanceChanged);
     AppLocaleController.instance.removeListener(_handleLanguageChanged);
     super.dispose();
   }
@@ -162,8 +168,8 @@ class _ProxlyAppState extends State<ProxlyApp> with WidgetsBindingObserver {
       ],
       themeMode: _themeMode,
       themeAnimationDuration: Duration.zero,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
+      theme: AppTheme.light(Appearance.current.value),
+      darkTheme: AppTheme.dark(Appearance.current.value),
       builder: (context, child) {
         final isDark = Theme.of(context).brightness == Brightness.dark;
         return AppLocaleScope(
@@ -263,9 +269,7 @@ class _FloatingThemeBallState extends State<_FloatingThemeBall> {
           height: 48,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: Theme.of(
-              context,
-            ).colorScheme.primary.withValues(alpha: _isDragging ? 1.0 : 0.82),
+            color: Theme.of(context).colorScheme.primary,
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withValues(
@@ -278,7 +282,7 @@ class _FloatingThemeBallState extends State<_FloatingThemeBall> {
           ),
           child: Icon(
             isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-            color: Colors.white,
+            color: Theme.of(context).colorScheme.controlInk,
             size: 22,
           ),
         ),

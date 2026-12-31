@@ -28,8 +28,6 @@ class AboutPage extends StatefulWidget {
 
 class _AboutPageState extends State<AboutPage> {
   static const _appName = 'Proxly';
-  static const _description = '在 Android 和 iOS 上管理多台软路由。'
-      '查看流量与连接、管理 OpenClash 和 Nikki 的配置，并备份 Proxly 设置。';
   static const _githubRepo = 'CanMoqiu/Proxly';
   static const _mitLicenseEnglish = '''Copyright (c) 2026 CanMoqiu
 
@@ -95,21 +93,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     super.dispose();
   }
 
-  Future<void> _selectChannel() async {
-    if (_changingChannel) return;
-    final selected = await AppPopup.sheet<UpdateChannel>(
-      context: context,
-      builder: (_) => AppOptionsSheet<UpdateChannel>(
-        title: tr('更新版本'),
-        selectedValue: _channel,
-        sortByLabel: true,
-        options: [
-          for (final option in UpdateChannel.values)
-            AppSheetOption(value: option, label: tr(option.label)),
-        ],
-      ),
-    );
-    if (!mounted || selected == null || selected == _channel) return;
+  Future<void> _selectChannel(UpdateChannel selected) async {
+    if (_changingChannel || selected == _channel) return;
     setState(() => _changingChannel = true);
     try {
       await UpdateService.instance.setChannel(selected);
@@ -270,7 +255,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     final red = AppPalette.of(context).error;
     final available = _updateState == _UpdateState.available;
     final (label, color, icon, onPressed) = switch (_updateState) {
-      _UpdateState.idle => ('检查更新', scheme.primary, null, _checkUpdate),
+      _UpdateState.idle => (
+          '检查更新',
+          scheme.normalAction.text,
+          null,
+          _checkUpdate
+        ),
       _UpdateState.checking => (
           '检查中…',
           hintColor,
@@ -291,7 +281,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         ),
       _UpdateState.available => (
           '更新',
-          scheme.primary,
+          scheme.normalAction.fill,
           const Icon(Icons.system_update_rounded, size: 16),
           () {
             final info = _latestInfo;
@@ -339,10 +329,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
             EdgeInsets.symmetric(
                 horizontal: AppControlLayout.rowGap, vertical: 4),
           ),
-          shape: const WidgetStatePropertyAll(StadiumBorder()),
           side: WidgetStatePropertyAll(BorderSide(color: color)),
-          foregroundColor:
-              WidgetStatePropertyAll(available ? scheme.onPrimary : color),
+          foregroundColor: WidgetStatePropertyAll(
+              available ? scheme.normalAction.onFill : color),
+          backgroundColor: available
+              ? null
+              : const WidgetStatePropertyAll(Colors.transparent),
           textStyle: const WidgetStatePropertyAll(textStyle),
         ),
         icon: icon,
@@ -359,7 +351,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         appLocale.language == AppLanguage.simplifiedChinese;
     final palette = AppPalette.of(context);
     final bgColor = palette.pageBackground;
-    final cardBg = palette.surface;
     final cardBorder = palette.border;
     final textColor = palette.textPrimary;
     final hintColor = palette.textSecondary;
@@ -369,31 +360,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     final usageGuide =
         showChineseLicense ? 'dashboard.zh-CN.md' : 'dashboard.en.md';
 
-    Widget linkCard(List<Widget> children, {Key? key}) => Material(
-          key: key,
-          color: cardBg,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: cardBorder, width: 0.5),
-          ),
-          child: Column(children: children),
-        );
-
     Widget externalLink({
       required IconData icon,
       required String title,
       required String description,
       required String url,
       String? attribution,
-      bool isLast = false,
     }) =>
         _LinkRow(
           icon: icon,
           title: title,
           subtitle: attribution ?? description,
           onTap: () => _openUrl(url, description),
-          isLast: isLast,
         );
 
     return Scaffold(
@@ -409,11 +387,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         ),
         title: Text(
           tr('关于'),
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w600,
-            color: textColor,
-          ),
+          style: AppControlLayout.pageTitle,
         ),
         centerTitle: true,
         bottom: PreferredSize(
@@ -423,7 +397,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       ),
       body: AdaptiveContent(
           child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 24, 16, 48),
+        padding: AdaptiveScrollPadding.page(context, top: 24, bottom: 48),
         children: [
           Center(
             child: Column(
@@ -467,32 +441,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                     key: const ValueKey('about_version'),
                     style: TextStyle(fontSize: 13, color: hintColor),
                   ),
-                const SizedBox(height: 12),
                 if (AppPlatform.supportsUpdateChecks) ...[
+                  const SizedBox(height: 12),
                   _buildUpdateButton(hintColor),
                 ],
-                const SizedBox(height: 16),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    tr(_description),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: hintColor,
-                      height: 1.6,
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
-          const SizedBox(height: 28),
-
           if (AppPlatform.supportsUpdateChecks) ...[
-            _SectionTitle('应用更新', textColor),
-            const SizedBox(height: 10),
-            linkCard([
+            SettingsSection(title: tr('应用更新'), children: [
               ListTile(
                 titleTextStyle: TextStyle(
                     fontSize: 13,
@@ -533,24 +490,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                     fontWeight: FontWeight.w500,
                     color: textColor),
                 title: Text(tr('更新版本')),
-                trailing: AppSelectionPicker(
+                trailing: AppSelect<UpdateChannel>(
                   key: const ValueKey('about_update_channel'),
                   tooltip: tr('更新版本'),
                   compact: true,
-                  label: _channel == null ? tr('读取中…') : tr(_channel!.label),
-                  onTap: _changingChannel ? null : _selectChannel,
+                  value: _channel,
+                  options: {
+                    for (final option in UpdateChannel.values)
+                      option: tr(option.label)
+                  },
+                  placeholder: tr('读取中…'),
+                  onChanged: _changingChannel ? null : _selectChannel,
                 ),
               ),
             ]),
-            const SizedBox(height: 24),
           ],
-          _SectionTitle('使用与支持', textColor),
-          const SizedBox(height: 10),
-          linkCard([
+          SettingsSection(title: tr('使用与支持'), children: [
             externalLink(
               icon: Icons.menu_book_outlined,
               title: '使用指南',
-              description: '查看首次设置、设备管理和配置备份的操作指南',
+              description: '查看首次设置、面板使用和备份恢复指南',
               url: 'https://github.com/$_githubRepo/blob/main/docs/$usageGuide',
             ),
             externalLink(
@@ -577,59 +536,66 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
               title: '项目源码',
               description: '浏览代码与贡献指南',
               url: 'https://github.com/$_githubRepo',
-              isLast: true,
             ),
           ]),
-          const SizedBox(height: 24),
 
-          _SectionTitle('协议与声明', textColor),
-          const SizedBox(height: 10),
-          linkCard([
-            for (final document in AppLegalDocument.values)
-              _LinkRow(
-                icon: switch (document) {
-                  AppLegalDocument.terms => Icons.description_outlined,
-                  AppLegalDocument.disclaimer => Icons.info_outline_rounded,
-                  AppLegalDocument.privacy => Icons.privacy_tip_outlined,
-                },
-                title: document.title,
-                onTap: () => document.open(context, appLocale.locale),
-                isLast: document == AppLegalDocument.values.last,
-              ),
-          ], key: const ValueKey('about_legal_documents')),
-          const SizedBox(height: 24),
-
+          SettingsSection(
+              key: const ValueKey('about_legal_documents'),
+              title: tr('协议与声明'),
+              children: [
+                for (final document in AppLegalDocument.values)
+                  _LinkRow(
+                    icon: switch (document) {
+                      AppLegalDocument.terms => Icons.description_outlined,
+                      AppLegalDocument.disclaimer => Icons.info_outline_rounded,
+                      AppLegalDocument.privacy => Icons.privacy_tip_outlined,
+                    },
+                    title: document.title,
+                    onTap: () => document.open(context, appLocale.locale),
+                  ),
+              ]),
           // Project license
-          _SectionTitle('开源协议', textColor),
-          const SizedBox(height: 10),
-          Container(
-            decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: cardBorder, width: 0.5),
-            ),
-            child: Theme(
-              data: Theme.of(context).copyWith(
-                splashFactory: NoSplash.splashFactory,
-                splashColor: Colors.transparent,
-                highlightColor: Colors.transparent,
-              ),
-              child: ExpansionTile(
-                key: const ValueKey('about_mit_license'),
-                enableFeedback: false,
-                title: Text('MIT License',
-                    style: TextStyle(fontSize: 13, color: textColor)),
-                shape: const Border(),
-                collapsedShape: const Border(),
-                childrenPadding: const EdgeInsets.all(16),
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+          SettingsSection(title: tr('开源协议'), children: [
+            ExpansionTile(
+              key: const ValueKey('about_mit_license'),
+              enableFeedback: false,
+              title: Text('MIT License',
+                  style: TextStyle(fontSize: 13, color: textColor)),
+              shape: const Border(),
+              collapsedShape: const Border(),
+              childrenPadding: const EdgeInsets.all(16),
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectionArea(
+                      child: Text(
+                        _mitLicenseEnglish,
+                        key: const ValueKey('about_mit_license_english'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: hintColor,
+                          height: 1.65,
+                        ),
+                      ),
+                    ),
+                    if (showChineseLicense) ...[
+                      const SizedBox(height: 16),
+                      Divider(color: cardBorder, height: 1),
+                      const SizedBox(height: 16),
+                      Text(
+                        '中文译文',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       SelectionArea(
                         child: Text(
-                          _mitLicenseEnglish,
-                          key: const ValueKey('about_mit_license_english'),
+                          _mitLicenseChinese,
+                          key: const ValueKey('about_mit_license_chinese'),
                           style: TextStyle(
                             fontSize: 12,
                             color: hintColor,
@@ -637,42 +603,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                           ),
                         ),
                       ),
-                      if (showChineseLicense) ...[
-                        const SizedBox(height: 16),
-                        Divider(color: cardBorder, height: 1),
-                        const SizedBox(height: 16),
-                        Text(
-                          '中文译文',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: textColor,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        SelectionArea(
-                          child: Text(
-                            _mitLicenseChinese,
-                            key: const ValueKey('about_mit_license_chinese'),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: hintColor,
-                              height: 1.65,
-                            ),
-                          ),
-                        ),
-                      ],
                     ],
-                  )
-                ],
-              ),
+                  ],
+                )
+              ],
             ),
-          ),
-          const SizedBox(height: 12),
-
-          _SectionTitle('开源致谢', textColor),
-          const SizedBox(height: 10),
-          linkCard([
+          ]),
+          SettingsSection(title: tr('开源致谢'), children: [
             externalLink(
               icon: Icons.dashboard_outlined,
               title: 'Zashboard',
@@ -684,7 +621,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
               icon: Icons.article_outlined,
               title: '第三方许可证',
               onTap: _showLicenses,
-              isLast: true,
             ),
           ]),
           const SizedBox(height: 28),
@@ -702,51 +638,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   }
 }
 
-class _SectionTitle extends StatelessWidget {
-  final String text;
-  final Color color;
-  const _SectionTitle(this.text, this.color);
-
-  @override
-  Widget build(BuildContext context) => Text(
-        tr(text),
-        style:
-            TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color),
-      );
-}
-
 class _LinkRow extends StatelessWidget {
   const _LinkRow({
     required this.icon,
     required this.title,
     this.subtitle,
     required this.onTap,
-    required this.isLast,
   });
 
   final IconData icon;
   final String title;
   final String? subtitle;
   final VoidCallback onTap;
-  final bool isLast;
 
   @override
-  Widget build(BuildContext context) => Column(
-        children: [
-          AppNavigationRow(
-            icon: icon,
-            title: tr(title),
-            subtitle: subtitle == null ? null : tr(subtitle!),
-            onTap: onTap,
-          ),
-          if (!isLast)
-            Divider(
-              height: 0.5,
-              thickness: 0.5,
-              indent: AppControlLayout.inset,
-              endIndent: AppControlLayout.inset,
-              color: AppPalette.of(context).border,
-            ),
-        ],
+  Widget build(BuildContext context) => AppNavigationRow(
+        icon: icon,
+        title: tr(title),
+        subtitle: subtitle == null ? null : tr(subtitle!),
+        onTap: onTap,
       );
 }

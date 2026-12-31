@@ -249,11 +249,14 @@ class ClashDataHub extends ChangeNotifier {
     super.dispose();
   }
 
-  void removeConnection(String id) {
+  void removeConnection(String id) => removeConnections({id});
+
+  void removeConnections(Set<String> ids) {
     final current = _snapshot;
     if (current == null) return;
-    final nextConnections =
-        current.connections.where((connection) => connection.id != id).toList();
+    final nextConnections = current.connections
+        .where((connection) => !ids.contains(connection.id))
+        .toList();
     if (nextConnections.length == current.connections.length) return;
     _snapshot = current.copyWith(
       sequence: ++_sequence,

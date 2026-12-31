@@ -13,6 +13,7 @@ import 'package:proxly/pages/about_page.dart';
 import 'package:proxly/pages/developer_options_page.dart';
 import 'package:proxly/services/optional_settings_visibility.dart';
 import 'package:proxly/services/update_service.dart';
+import 'package:proxly/theme/app_theme.dart';
 import 'package:proxly/widgets/app_popup.dart';
 import 'package:proxly/widgets/update_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -30,8 +31,9 @@ void main() {
     addTearDown(() => tester.binding.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null));
     await _pumpAboutPage(tester, 'zh_CN');
+    expect(find.textContaining('在 Android 和 iOS 上管理多台软路由'), findsNothing);
     await tester.ensureVisible(find.text('使用指南'));
-    expect(find.text('查看首次设置、设备管理和配置备份的操作指南'), findsOneWidget);
+    expect(find.text('查看首次设置、面板使用和备份恢复指南'), findsOneWidget);
     expect(find.text('查看各版本的改动与安装包'), findsOneWidget);
     expect(find.text('查看已知问题或提交反馈'), findsOneWidget);
     expect(find.text('浏览代码与贡献指南'), findsOneWidget);
@@ -41,8 +43,7 @@ void main() {
     expect(find.text('打开外部链接'), findsOneWidget);
     expect(
         find.descendant(
-            of: find.byType(Dialog),
-            matching: find.text('查看首次设置、设备管理和配置备份的操作指南')),
+            of: find.byType(Dialog), matching: find.text('查看首次设置、面板使用和备份恢复指南')),
         findsOneWidget);
     expect(launches, 0);
     await tester.tap(find.text('取消'));
@@ -85,6 +86,14 @@ void main() {
       expect(find.text(heading), findsOneWidget);
       final card = find.byKey(const ValueKey('about_legal_documents'));
       expect(card, findsOneWidget);
+      final surface = find
+          .descendant(
+              of: card,
+              matching: find.byWidgetPredicate((widget) =>
+                  widget is Material && widget.shape is RoundedRectangleBorder))
+          .first;
+      expect(tester.getBottomLeft(find.text(heading)).dy,
+          lessThan(tester.getTopLeft(surface).dy));
       for (final (index, asset) in ['terms', 'disclaimer', 'privacy'].indexed) {
         final title = find.text(titles[index]);
         final link = find.descendant(of: card, matching: title);
@@ -137,8 +146,8 @@ void main() {
     final license = find.byKey(const ValueKey('about_mit_license'));
     final theme = Theme.of(tester.element(license));
     expect(theme.highlightColor, Colors.transparent);
-    expect(theme.splashColor, Colors.transparent);
-    expect(theme.splashFactory, NoSplash.splashFactory);
+    expect(theme.splashColor, isNot(Colors.transparent));
+    expect(theme.splashFactory, isA<AppRippleFactory>());
     expect(find.textContaining('Permission is hereby granted'), findsNothing);
     await tester.tap(find.text('MIT License'));
     await tester.pumpAndSettle();
@@ -209,7 +218,7 @@ void main() {
     },
         () => MockClient((_) async => http.Response(
               '[{"tag_name":"v26.4.0","assets":[{"name":"app.apk",'
-              '"browser_download_url":"https://github.com/CanMoqiu/Proxly/releases/download/v26.4.0/app.apk"}]}]',
+              '"digest":"sha256:${'a' * 64}","browser_download_url":"https://github.com/CanMoqiu/Proxly/releases/download/v26.4.0/app.apk"}]}]',
               200,
             )));
   });
@@ -346,7 +355,7 @@ void main() {
     await tester.pumpWidget(
       AppLocaleScope(
         controller: AppLocaleController.instance,
-        child: const MaterialApp(home: AboutPage()),
+        child: MaterialApp(theme: AppTheme.light(), home: const AboutPage()),
       ),
     );
     expect(
@@ -449,7 +458,7 @@ Future<void> _pumpAboutPage(WidgetTester tester, String language) async {
   await tester.pumpWidget(
     AppLocaleScope(
       controller: AppLocaleController.instance,
-      child: const MaterialApp(home: AboutPage()),
+      child: MaterialApp(theme: AppTheme.light(), home: const AboutPage()),
     ),
   );
   await tester.pumpAndSettle();
