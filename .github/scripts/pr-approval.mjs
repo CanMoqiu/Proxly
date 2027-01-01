@@ -1,4 +1,5 @@
 import { sign } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 const repo = '/repos/CanMoqiu/Proxly';
@@ -105,47 +106,62 @@ export async function hasApproval({ author, head, reviews, canWrite }) {
   return false;
 }
 
-export async function reconcile(request, login) {
+export async function reconcile(request, login, retiredHead) {
   const open = await allPages(request, repo + '/pulls?state=open&base=main');
   const canWrite = repositoryPermissions(request);
   const checksByCommit = new Map();
   for (const entry of open) {
     const pr = await request(repo + '/pulls/' + entry.number);
     if (pr.state !== 'open' || pr.base.ref !== 'main') continue;
-    // A new commit or base must not inherit an earlier merge result.
-    if (!pr.merge_commit_sha || pr.mergeable !== true) continue;
+    const sha = pr.head?.sha;
+    if (!sha) continue;
     const trusted = pr.user?.type === 'User' && await canWrite(pr.user.login);
     const reviews = trusted ? [] : await allPages(request, repo + '/pulls/' + pr.number + '/reviews');
     const approved = trusted || await hasApproval({
       author: pr.user,
-      head: pr.head.sha,
+      head: sha,
       reviews,
       canWrite,
     });
-    const sha = pr.merge_commit_sha;
     const pending = checksByCommit.get(sha) ?? [];
     pending.push({ number: pr.number, approved });
     checksByCommit.set(sha, pending);
   }
 
+  // Clear a prior pass after the last open PR moves away from this commit.
+  if (retiredHead && !checksByCommit.has(retiredHead)) checksByCommit.set(retiredHead, []);
+
   for (const [sha, checks] of checksByCommit) {
-    const state = checks.some((check) => !check.approved) ? 'pending' : 'success';
-    const description = state === 'pending'
-      ? 'Waiting for a repository writer to approve the current revision.'
-      : 'Repository writer, or approved by a writer for the current revision.';
+    const state = checks.length && checks.every((check) => check.approved) ? 'success' : 'pending';
     const statuses = await request(repo + '/commits/' + sha + '/statuses?per_page=100');
     const previous = statuses.find((item) => item.context === context && item.creator?.login === login);
-    if (previous?.state === state) continue;
+    if (previous?.state === state || (!checks.length && previous?.state !== 'success')) continue;
+    let description = 'Repository writer, or approved by a writer for the current revision.';
+    if (state === 'pending') {
+      description = checks.length
+        ? 'Waiting for a repository writer to approve the current revision.'
+        : 'No open pull request uses this revision.';
+    }
     await request(repo + '/statuses/' + sha, 'POST', { state, description, context });
-    console.log(context + ': ' + state + ' for PR(s) ' + checks.map((check) => check.number).join(', '));
+    const subject = checks.length ? 'PR(s) ' + checks.map((check) => check.number).join(', ') : 'retired PR head';
+    console.log(context + ': ' + state + ' for ' + subject);
   }
+}
+
+async function retiredHeadFromEvent() {
+  if (process.env.GITHUB_EVENT_NAME !== 'pull_request_target') return undefined;
+  const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, 'utf8'));
+  let sha;
+  if (event.action === 'synchronize') sha = event.before;
+  if (event.action === 'closed') sha = event.pull_request?.head?.sha;
+  return /^[a-f0-9]{40}$/.test(sha ?? '') ? sha : undefined;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { request, login } = await installationClient(process.env.PR_APPROVAL_APP_ID,
     process.env.PR_APPROVAL_APP_KEY);
   try {
-    await reconcile(request, login);
+    await reconcile(request, login, await retiredHeadFromEvent());
   } finally {
     await request('/installation/token', 'DELETE');
   }

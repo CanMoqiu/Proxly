@@ -28,22 +28,25 @@ test('withdrawn approval or change request blocks until approved again', async (
   assert.equal(await check('visitor', [approval('owner', 'DISMISSED'), approval('owner')]), true);
 });
 
-test('the result is written only on the current merge candidate', async () => {
+test('writes the result on the current PR head accepted by branch protection', async () => {
   const writes = [];
   let reviews = [];
   let head = 'current';
-  let merge = 'test-merge';
   const request = async (path, method, body) => {
     if (method === 'POST') { writes.push([path, body.state]); return {}; }
     if (path.includes('/pulls?')) return [{ number: 1 }];
     if (path.includes('/pulls/1/reviews')) return reviews;
     if (path.endsWith('/pulls/1')) {
       return { number: 1, state: 'open', user: user('visitor'),
-        base: { ref: 'main' }, head: { sha: head }, merge_commit_sha: merge, mergeable: true };
+        base: { ref: 'main' }, head: { sha: head }, merge_commit_sha: 'test-merge' };
     }
     if (path.endsWith('/collaborators/owner/permission')) return { permission: 'admin' };
     if (path.endsWith('/collaborators/visitor/permission')) return { permission: 'read' };
-    if (path.includes('/commits/') && path.includes('/statuses?')) return [];
+    if (path.includes('/commits/') && path.includes('/statuses?')) {
+      const sha = path.split('/')[5];
+      const status = writes.findLast(([endpoint]) => endpoint.endsWith('/' + sha));
+      return status ? [{ context: 'Proxly PR / approval', creator: user('app[bot]'), state: status[1] }] : [];
+    }
     throw new Error('Unexpected API request: ' + path);
   };
 
@@ -51,11 +54,11 @@ test('the result is written only on the current merge candidate', async () => {
   reviews = [approval('owner')];
   await reconcile(request, 'app[bot]');
   head = 'updated';
-  merge = 'new-test-merge';
-  await reconcile(request, 'app[bot]');
+  await reconcile(request, 'app[bot]', 'current');
   assert.deepEqual(writes, [
-    ['/repos/CanMoqiu/Proxly/statuses/test-merge', 'pending'],
-    ['/repos/CanMoqiu/Proxly/statuses/test-merge', 'success'],
-    ['/repos/CanMoqiu/Proxly/statuses/new-test-merge', 'pending'],
+    ['/repos/CanMoqiu/Proxly/statuses/current', 'pending'],
+    ['/repos/CanMoqiu/Proxly/statuses/current', 'success'],
+    ['/repos/CanMoqiu/Proxly/statuses/updated', 'pending'],
+    ['/repos/CanMoqiu/Proxly/statuses/current', 'pending'],
   ]);
 });
