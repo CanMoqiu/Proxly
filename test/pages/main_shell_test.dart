@@ -1,3 +1,4 @@
+import 'package:proxly/widgets/app_buttons.dart';
 import 'package:proxly/pages/connections_page.dart';
 import 'package:proxly/pages/proxy_page.dart';
 import 'package:proxly/pages/developer_options_page.dart';
@@ -326,7 +327,21 @@ void main() {
     expect(editOutline(address), orange);
     expect(editOutline(port), orange);
     selectTab(0);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keep editing'));
+    await tester.pumpAndSettle();
+    expect(field(address).controller!.text, 'discarded-router.local');
+    selectTab(0);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(AppActionButton, 'Discard changes'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    expect(
+        tester
+            .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))
+            .currentIndex,
+        0);
     selectTab(3);
     await tester.pumpAndSettle();
     expect(field(address).controller!.text, 'saved-router.local');

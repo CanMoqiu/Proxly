@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show compute;
+import '../../services/zashboard_settings_import_service.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -34,8 +36,8 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
   var _providers = const <ClashRuleProvider>[];
   final _latency = ProxyLatency();
   bool _showNow = true, _showLatency = true;
-  static const _showNowKey = 'native_rules_show_now';
-  static const _showLatencyKey = 'native_rules_show_latency';
+  static const _showNowKey = ZashboardSettingsImportService.showNow;
+  static const _showLatencyKey = ZashboardSettingsImportService.showDelay;
   Map<String, int?> _sizes = {};
   Map<String, Map<String, dynamic>> _groupOverrides = const {};
   Map<String, dynamic> _groupCatalog = const {};
@@ -43,6 +45,8 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
   String? _providersError;
   bool _loadingRules = true;
   bool _loadingProviders = true;
+  String? _updating;
+  bool get _busy => _loadingRules || _loadingProviders || _updating != null;
   int _request = 0;
   late int _generation;
 
@@ -60,6 +64,7 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
   @override
   void dispose() {
     _store.removeListener(_deviceChanged);
+    _debounce?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -73,7 +78,10 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
     _groupCatalog = const {};
     _tab = _RulesTab.rules;
     _search.clear();
+    _scheduleSearch();
     _sizes = {};
+    _updating = null;
+    unawaited(_loadDisplaySettings());
     _refresh();
   }
 
@@ -83,6 +91,24 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
   bool _unsupported(Object error) =>
       error is ClashControllerException &&
       const {404, 405, 501}.contains(error.statusCode);
+
+  Future<void> _updateProvider(String name) async {
+    if (_busy) return;
+    final request = _request;
+    setState(() => _updating = name);
+    var success = true;
+    try {
+      await _api.updateRuleProvider(name);
+    } catch (_) {
+      success = false;
+    }
+    if (!mounted || !_current(request)) return;
+    _updating = null;
+    _refresh();
+    AppFeedback.showSnackBar(
+        context, "${tr(success ? '规则提供者已更新' : '规则提供者更新失败')} · $name",
+        tone: success ? AppFeedbackTone.success : AppFeedbackTone.error);
+  }
 
   void _refresh() {
     final request = ++_request;
@@ -128,6 +154,7 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
       if (!_current(request)) return;
       setState(() {
         _rules = rules;
+        _scheduleSearch();
         _loadingRules = false;
       });
     } catch (error) {
@@ -145,6 +172,7 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
       if (!_current(request)) return;
       setState(() {
         _providers = providers;
+        _scheduleSearch();
         _sizes = {for (final p in providers) p.name: p.count};
         _loadingProviders = false;
         if (providers.isEmpty) _tab = _RulesTab.rules;
@@ -155,6 +183,8 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
         _loadingProviders = false;
         if (_unsupported(error)) {
           _providers = const [];
+          _sizes = {};
+          _scheduleSearch();
           _tab = _RulesTab.rules;
         } else {
           _providersError = '读取规则提供者失败';
@@ -167,9 +197,12 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
+      final id = _store.activeDevice?.id;
+      final display = ZashboardSettingsImportService.display(prefs, id);
+      _latency.configure(prefs, id);
       setState(() {
-        _showNow = prefs.getBool(_showNowKey) ?? true;
-        _showLatency = prefs.getBool(_showLatencyKey) ?? true;
+        _showNow = display[_showNowKey] == 'true';
+        _showLatency = display[_showLatencyKey] == 'true';
       });
     } catch (_) {
       // The page remains readable with its display defaults.
@@ -177,6 +210,8 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
   }
 
   void _settings() {
+    final device = _store.activeDevice?.id;
+    final generation = _generation;
     AppPopup.dialog<void>(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -195,6 +230,9 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
               }
             } catch (_) {
               if (mounted) {
+                await _loadDisplaySettings();
+                if (!mounted) return;
+                if (context.mounted) redraw(() {});
                 AppFeedback.showSnackBar(this.context, tr('保存设置失败，请重试'),
                     tone: AppFeedbackTone.error);
               }
@@ -209,7 +247,8 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
                 Switch(
                     value: _showNow,
                     onChanged: (value) => save(
-                        (prefs) => prefs.setBool(_showNowKey, value),
+                        (prefs) => ZashboardSettingsImportService.saveRule(
+                            prefs, device, generation, _showNowKey, value),
                         () => _showNow = value)),
               ]),
               Row(children: [
@@ -217,7 +256,8 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
                 Switch(
                     value: _showLatency,
                     onChanged: (value) => save(
-                        (prefs) => prefs.setBool(_showLatencyKey, value),
+                        (prefs) => ZashboardSettingsImportService.saveRule(
+                            prefs, device, generation, _showLatencyKey, value),
                         () => _showLatency = value)),
               ]),
             ]),
@@ -234,8 +274,14 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
     );
   }
 
-  List<RegExp> _patterns() {
-    final query = _search.text.trim();
+  Timer? _debounce;
+  int _searchRevision = 0;
+  var _highlights = const <RegExp>[];
+  var _matchedRules = const <ClashRule>[];
+  var _matchedProviders = const <ClashRuleProvider>[];
+  bool _searching = false;
+
+  static List<RegExp> _patterns(String query) {
     if (query.isEmpty) return const [];
     try {
       return [
@@ -243,8 +289,59 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
           RegExp(token, caseSensitive: false)
       ];
     } on FormatException {
-      return const [];
+      return [RegExp(RegExp.escape(query), caseSensitive: false)];
     }
+  }
+
+  static (List<ClashRule>, List<ClashRuleProvider>) _match(
+      (String, List<ClashRule>, List<ClashRuleProvider>) data) {
+    final (query, rules, providers) = data;
+    final patterns = _patterns(query);
+    bool matches(String a, String b, String c) =>
+        patterns.every((p) => p.hasMatch(a) || p.hasMatch(b) || p.hasMatch(c));
+    return (
+      rules.where((r) => matches(r.type, r.payload, r.policy)).toList(),
+      providers.where((p) => matches(p.name, p.behavior, p.vehicle)).toList()
+    );
+  }
+
+  void _scheduleSearch() {
+    _debounce?.cancel();
+    final revision = ++_searchRevision;
+    final text = _search.text.trim();
+    final data = (text, _rules, _providers);
+    _searching = false;
+    if (text.isEmpty) {
+      _highlights = const [];
+      _matchedRules = _rules;
+      _matchedProviders = _providers;
+      return;
+    }
+    void accept((List<ClashRule>, List<ClashRuleProvider>) result) {
+      _matchedRules = result.$1;
+      _matchedProviders = result.$2;
+      _highlights = _patterns(text);
+      _searching = false;
+    }
+
+    if (_rules.length + _providers.length < 1500) {
+      accept(_match(data));
+      return;
+    }
+    _searching = true;
+    _debounce = Timer(const Duration(milliseconds: 150), () async {
+      try {
+        final result = await compute(_match, data, debugLabel: 'rule search');
+        if (mounted && revision == _searchRevision) {
+          setState(() => accept(result));
+        }
+      } catch (_) {
+        if (!mounted || revision != _searchRevision) return;
+        setState(() => _searching = false);
+        AppFeedback.showSnackBar(context, tr('操作失败，请重试'),
+            tone: AppFeedbackTone.error);
+      }
+    });
   }
 
   Widget _highlight(String value, List<RegExp> patterns, TextStyle style,
@@ -306,12 +403,7 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
                         size: 14,
                         color: scheme.onSurface.withValues(alpha: .4))),
               if (_policyMarker(node) case final icon?) icon,
-              _highlight(
-                  _groupCatalog[node] is Map &&
-                          _groupCatalog[node]['all'] is List
-                      ? GroupIcons.label(node).$1
-                      : node,
-                  patterns,
+              _highlight(GroupIcons.label(node).$1, patterns,
                   const TextStyle(fontSize: 12, height: 1.65)),
             ],
             if (_showLatency && ms != null && ms > 0)
@@ -319,12 +411,7 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
                   padding: const EdgeInsets.only(left: 8),
                   child: Text('$ms ms',
                       style: TextStyle(
-                          fontSize: 12,
-                          color: ms < 200
-                              ? scheme.successGreen
-                              : ms < 500
-                                  ? Colors.orange
-                                  : scheme.error))),
+                          fontSize: 12, color: _latency.color(context, ms)))),
           ]),
         ));
   }
@@ -391,53 +478,52 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
         shape: AppControlLayout.groupShape,
         child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(spacing: 8, children: [
-                Text('$index', style: muted),
-                Flexible(
-                    child: _highlight(
-                        provider.name, patterns, const TextStyle(fontSize: 14),
-                        truncate: true)),
-                if (provider.count != null)
-                  Text("· ${provider.count} ${tr('规则')}", style: muted),
-              ]),
-              const SizedBox(height: 6),
-              _highlight(
-                  [provider.behavior, provider.vehicle]
-                      .where((v) => v.isNotEmpty)
-                      .join(' · '),
-                  patterns,
-                  muted),
-              const SizedBox(height: 4),
-              Text(_updatedLabel(provider.updatedAt), style: muted),
+            child: Row(spacing: 8, children: [
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Row(spacing: 8, children: [
+                      Text('$index', style: muted),
+                      Flexible(
+                          child: _highlight(provider.name, patterns,
+                              const TextStyle(fontSize: 14),
+                              truncate: true)),
+                      if (provider.count != null)
+                        Text("· ${provider.count} ${tr('规则')}", style: muted),
+                    ]),
+                    const SizedBox(height: 6),
+                    _highlight(
+                        [provider.behavior, provider.vehicle]
+                            .where((v) => v.isNotEmpty)
+                            .join(' · '),
+                        patterns,
+                        muted),
+                    const SizedBox(height: 4),
+                    Text(_updatedLabel(provider.updatedAt), style: muted),
+                  ])),
+              if (provider.vehicle.toLowerCase() != 'inline' &&
+                  provider.name.isNotEmpty)
+                AppIconButton(
+                  tooltip: "${tr('更新规则提供者')} · ${provider.name}",
+                  icon: const Icon(Icons.sync_rounded),
+                  loading: _updating == provider.name,
+                  onPressed:
+                      _busy ? null : () => _updateProvider(provider.name),
+                ),
             ])));
   }
 
   @override
   Widget build(BuildContext context) {
     final providersTab = _tab == _RulesTab.providers;
-    final patterns = _patterns();
-    bool matches(List<String> values) =>
-        patterns.every((p) => values.any(p.hasMatch));
-    final rules = providersTab
-        ? const <ClashRule>[]
-        : patterns.isEmpty
-            ? _rules
-            : _rules
-                .where(
-                    (rule) => matches([rule.type, rule.payload, rule.policy]))
-                .toList();
-    final providers = providersTab
-        ? patterns.isEmpty
-            ? _providers
-            : _providers
-                .where((p) => matches([p.name, p.behavior, p.vehicle]))
-                .toList()
-        : const <ClashRuleProvider>[];
+    final patterns = _highlights;
+    final rules = _matchedRules;
+    final providers = _matchedProviders;
     final count = providersTab ? providers.length : rules.length;
     final total = providersTab ? _providers.length : _rules.length;
-    final loading = providersTab ? _loadingProviders : _loadingRules;
+    final loading =
+        _searching || (providersTab ? _loadingProviders : _loadingRules);
     final error = providersTab ? _providersError : _rulesError;
     return Scaffold(
       appBar: AppBar(
@@ -481,7 +567,7 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
                           Expanded(
                               child: PanelSearchField(
                                   controller: _search,
-                                  onChanged: (_) => setState(() {}),
+                                  onChanged: (_) => setState(_scheduleSearch),
                                   decoration: InputDecoration(
                                       hintText: tr('搜索 | 正则表达式'),
                                       isDense: true,
@@ -491,8 +577,10 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
                                               tooltip: tr('清空'),
                                               icon: const Icon(
                                                   Icons.close_rounded),
-                                              onPressed: () =>
-                                                  setState(_search.clear))))),
+                                              onPressed: () => setState(() {
+                                                    _search.clear();
+                                                    _scheduleSearch();
+                                                  }))))),
                           AppIconButton(
                               tooltip: tr('规则设置'),
                               icon:
@@ -510,7 +598,7 @@ class _NativeRulesPageState extends State<NativeRulesPage> {
                       Text(tr(error)),
                       AppActionButton(
                           variant: AppButtonVariant.text,
-                          onPressed: _refresh,
+                          onPressed: _busy ? null : _refresh,
                           child: Text(tr('重试'))),
                     ],
                   ),

@@ -1,3 +1,4 @@
+import 'package:proxly/widgets/app_buttons.dart';
 import 'package:proxly/widgets/adaptive_ui.dart';
 import 'dart:async';
 import 'package:proxly/l10n/app_locale.dart';
@@ -806,13 +807,14 @@ void main() {
         findsNWidgets(2));
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text(tr('搜索')), findsOneWidget);
+    expect(find.text(tr('搜索连接')), findsOneWidget);
     final searchCenter = tester.getCenter(find.byType(TextField));
     final sourceCenter = tester.getCenter(find.byTooltip(tr('来源 IP')));
     final pauseCenter = tester.getCenter(find.byTooltip(tr('暂停刷新连接')));
-    expect(searchCenter.dx, lessThan(sourceCenter.dx));
+    expect(searchCenter.dy, greaterThan(sourceCenter.dy));
+    expect(tester.getSize(find.byType(TextField)).width, greaterThan(300));
     expect(sourceCenter.dx, lessThan(pauseCenter.dx));
-    expect(searchCenter.dy, closeTo(pauseCenter.dy, 1));
+    expect(sourceCenter.dy, closeTo(pauseCenter.dy, 1));
     expect(tester.getCenter(find.text(tr('活跃'))).dy,
         closeTo(tester.getCenter(find.text('1')).dy, 0.5));
     await tester.enterText(find.byType(TextField), 'missing');
@@ -862,7 +864,7 @@ void main() {
     expect(find.text('Inner'), findsOneWidget);
     await tester.tap(find.byTooltip(tr('来源 IP')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Inner').last);
+    await tester.tap(find.widgetWithText(MenuItemButton, 'Inner'));
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byTooltip(tr('来源 IP'))).width, sourceWidth);
     await tester.pumpWidget(app(false));
@@ -925,11 +927,110 @@ void main() {
       await tester.pumpAndSettle();
       position.jumpTo(position.maxScrollExtent);
       await tester.pumpAndSettle();
-      if (!proxy) expect(find.byType(TextField).hitTestable(), findsOneWidget);
+      final field = find.byType(TextField);
+      expect(field.hitTestable(), findsNothing);
       final last =
           proxy ? find.text('group14') : find.byKey(const ValueKey('id14'));
       expect(tester.getRect(last).bottom, lessThan(bar.top));
+      final fixed =
+          proxy ? null : tester.getCenter(find.byTooltip(tr('来源 IP')));
+      await tester.drag(list, const Offset(0, 90));
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(0));
+      expect(field.hitTestable(), findsOneWidget);
+      if (!proxy) {
+        expect(tester.getCenter(find.byTooltip(tr('来源 IP'))), fixed);
+        await tester.enterText(field, 'host');
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        await tester.drag(list, const Offset(0, -170));
+        await tester.pumpAndSettle();
+        expect(field.hitTestable(), findsNothing);
+        await tester.drag(list, const Offset(0, 90));
+        await tester.pumpAndSettle();
+        expect(field.hitTestable(), findsOneWidget);
+        expect(tester.widget<TextField>(field).controller!.text, 'host');
+      }
     }
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'third-row connection search, stale source reset and closed scope actions',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var ip = '10.0.0.1';
+    final api = ClashService.forTesting(
+        config: config,
+        client: MockClient((_) async => http.Response(
+            jsonEncode({
+              'connections': [
+                {
+                  'id': 'id',
+                  'metadata': {
+                    'host': 'example.com',
+                    'sourceIP': ip,
+                    'destinationGeoIP': ['ZZ'],
+                    'destinationIPASN': 'AS123',
+                    'inboundUser': 'nativeuser',
+                    'sniffHost': 'sniff.test',
+                    'remoteDestination': 'remote.test',
+                    'destinationPort': 8443
+                  }
+                }
+              ]
+            }),
+            200)));
+    final hub = ClashDataHub.forTesting(service: api);
+    addTearDown(hub.dispose);
+    await tester.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (ctx) => MediaQuery(
+                data: MediaQuery.of(ctx)
+                    .copyWith(textScaler: TextScaler.linear(1.6)),
+                child: NativeConnections(active: true, hub: hub)))));
+    await tester.pumpAndSettle();
+    final search = find.byType(TextField);
+    expect(tester.getTopLeft(search).dy,
+        greaterThan(tester.getCenter(find.byTooltip(tr('来源 IP'))).dy));
+    for (final q in [
+      'AS123',
+      'nativeuser',
+      'sniff.test',
+      'remote.test',
+      '8443'
+    ]) {
+      await tester.enterText(search, q);
+      await tester.pump();
+      expect(tester.getSize(find.byType(EditableText)).width, greaterThan(150));
+      expect(find.text('example.com'), findsOneWidget);
+    }
+    await tester.tap(find.byTooltip(tr('清空')));
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(tr('来源 IP')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, ip));
+    await tester.pumpAndSettle();
+    ip = '10.0.0.2';
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tr('清除筛选')));
+    await tester.pumpAndSettle();
+    expect(find.text('example.com'), findsOneWidget);
+    await tester.tap(find.text(tr('已关闭')));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<AppIconButton>(find
+                .ancestor(
+                    of: find.byIcon(Icons.close_rounded),
+                    matching: find.byType(AppIconButton))
+                .first)
+            .onPressed,
+        isNull);
+    await tester.pumpWidget(const SizedBox());
   });
 }

@@ -415,39 +415,6 @@ class _SetupWizardPageState extends State<SetupWizardPage>
     }
   }
 
-  Future<AppConfiguration?> _checkBackup(ConnectionSettings device) async {
-    try {
-      final backup = await widget.readBackup(device);
-      if (!mounted || backup == null || _currentStep != _connectionStep) {
-        return null;
-      }
-      final restore = await AppPopup.dialog<bool>(
-        context: context,
-        builder: (context) => AppDialog(
-          title: Text(tr('从软路由恢复')),
-          content: Text(
-              '${device.host}\n\n${tr("发现 Proxly 备份。恢复应用偏好和其他设备？本次填写的连接信息会保留。")}'),
-          actions: [
-            AppActionButton(
-                variant: AppButtonVariant.text,
-                onPressed: () => AppPopup.close(context, false),
-                child: Text(tr('跳过'))),
-            AppActionButton(
-                onPressed: () => AppPopup.close(context, true),
-                child: Text(tr('恢复'))),
-          ],
-        ),
-      );
-      return restore == true ? backup : null;
-    } catch (_) {
-      if (mounted) {
-        AppFeedback.showSnackBar(context, tr('无法读取软路由备份，已跳过恢复'),
-            tone: AppFeedbackTone.warning);
-      }
-      return null;
-    }
-  }
-
   Future<void> _finish(String host, int sshPort) async {
     final deviceName = _deviceNameController.text.trim();
     final device = ConnectionSettings(
@@ -459,24 +426,12 @@ class _SetupWizardPageState extends State<SetupWizardPage>
       routerTool: _routerTool,
       core: _core,
     );
-    final input = _detectionInput;
-    final remote =
-        _importedConfiguration == null && device.sshPassword.isNotEmpty
-            ? await _checkBackup(device)
-            : null;
-    if (!mounted ||
-        _currentStep != _connectionStep ||
-        input != _detectionInput) {
-      return;
-    }
-    final themeMode = remote?.themeMode ?? _themeModeString(_themeMode);
+    final themeMode = _themeModeString(_themeMode);
     try {
       final prefs = await SharedPreferences.getInstance();
-      if ((_importedConfiguration ?? remote) case final configuration?) {
+      if (_importedConfiguration case final configuration?) {
         await configuration.restoreDuringSetup(
-          name: deviceName.isEmpty
-              ? (remote?.firstDevice?.name ?? host)
-              : deviceName,
+          name: deviceName.isEmpty ? host : deviceName,
           device: device,
           themeMode: themeMode,
           appearance: _appearanceDraft,
@@ -485,9 +440,6 @@ class _SetupWizardPageState extends State<SetupWizardPage>
         await AppLocaleController.instance.load();
         await Appearance.restore(prefs);
         if (mounted) {
-          if (remote != null) {
-            _setThemeMode(AppTheme.modeFromPreference(themeMode));
-          }
           ProxlyApp.setBallVisibilityOf(
             context,
             prefs.getBool('show_floating_ball') ?? false,
@@ -509,10 +461,14 @@ class _SetupWizardPageState extends State<SetupWizardPage>
       }
       await ClashService.instance.loadConfig();
       if (!mounted) return;
-      // Replace the route stack only after settings are persisted.
+      final readBackup =
+          _importedConfiguration == null && device.sshPassword.isNotEmpty
+              ? widget.readBackup
+              : null;
       Navigator.of(
         context,
-      ).pushReplacement(MaterialPageRoute(builder: (_) => const MainShell()));
+      ).pushReplacement(MaterialPageRoute(
+          builder: (_) => MainShell(readSetupBackup: readBackup)));
     } catch (e) {
       if (mounted) {
         AppFeedback.showSnackBar(

@@ -51,7 +51,7 @@
     <resources>
         <image name="LaunchImage" width="96" height="96"/>
         <namedColor name="LaunchBackground">
-            <color red="0.9607843137" green="0.9607843137" blue="0.9607843137" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+            <color red="0.9529411765" green="0.9607843137" blue="0.9725490196" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </namedColor>
         <systemColor name="labelColor">
             <color white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>

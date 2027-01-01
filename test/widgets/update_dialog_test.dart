@@ -11,6 +11,29 @@ import 'package:proxly/widgets/app_popup.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('release notes use the original light and dark code colors',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'app_language': 'en'});
+    await AppLocaleController.instance.load();
+    for (final dark in [false, true]) {
+      await tester.pumpWidget(AppLocaleScope(
+          controller: AppLocaleController.instance,
+          child: MaterialApp(
+              theme: dark ? ThemeData.dark() : ThemeData.light(),
+              home: const Scaffold(
+                  body: UpdateDialog(
+                      info:
+                          UpdateInfo(tag: 'v26.15', body: 'Use `example`'))))));
+      await tester.pumpAndSettle();
+      final md =
+          tester.widget<MarkdownBody>(find.byType(MarkdownBody)).styleSheet!;
+      expect(md.code!.color,
+          dark ? const Color(0xFFCE9178) : const Color(0xFFAF4B4B));
+      expect((md.codeblockDecoration as BoxDecoration).color,
+          md.code!.backgroundColor);
+    }
+  });
+
   testWidgets('Android install permission opens system settings directly',
       (tester) async {
     SharedPreferences.setMockInitialValues({'app_language': 'en'});

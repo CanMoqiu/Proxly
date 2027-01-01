@@ -457,7 +457,14 @@ class UpdateService {
 
   Future<void> setAutomaticCheckEnabled(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_autoCheckKey, enabled);
+    try {
+      if (!await prefs.setBool(_autoCheckKey, enabled)) {
+        throw StateError('Could not save automatic update preference');
+      }
+    } catch (_) {
+      await prefs.reload();
+      rethrow;
+    }
   }
 
   static String? _parseSha256Digest(String? digest) {

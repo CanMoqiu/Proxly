@@ -1,3 +1,5 @@
+import 'package:proxly/services/controller_connection_state.dart';
+import 'package:proxly/pages/main_shell.dart';
 import 'package:proxly/features/app_configuration/app_configuration.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -383,49 +385,93 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets(
-      'only Finish setup checks the entered router and waits for approval',
-      (tester) async {
-    SharedPreferences.setMockInitialValues({'app_language': 'en'});
-    await AppLocaleController.instance.load();
-    final reads = <ConnectionSettings>[];
-    await tester.pumpWidget(AppLocaleScope(
-        controller: AppLocaleController.instance,
-        child: MaterialApp(
-            theme: AppTheme.light(),
-            home: SetupWizardPage(
-                detectionService:
-                    _Detection(() async => throw StateError('offline')),
-                readBackup: (device) async {
-                  reads.add(device);
-                  return AppConfiguration.decode(
-                      Uint8List.fromList(utf8.encode(jsonEncode({
-                    'format': 'proxly-app-configuration',
-                    'version': 1,
-                    'preferences': {'theme_mode': 'dark'},
-                    'devices': []
+  for (final outcome in ['restore', 'skip', 'missing', 'error']) {
+    testWidgets('setup defers backup discovery until online ($outcome)',
+        (tester) async {
+      SharedPreferences.setMockInitialValues(
+          {'app_language': 'en', 'automatic_update_check_enabled': false});
+      await AppLocaleController.instance.load();
+      final connection = ControllerConnectionState.instance..reset();
+      const channel =
+          MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final secrets = <String, String>{};
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = Map<String, dynamic>.from(call.arguments as Map);
+        final key = args['key'] as String;
+        if (call.method == 'write') secrets[key] = args['value'] as String;
+        if (call.method == 'read') return secrets[key];
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final reads = <ConnectionSettings>[];
+      await tester.pumpWidget(AppLocaleScope(
+          controller: AppLocaleController.instance,
+          child: MaterialApp(
+              theme: AppTheme.light(),
+              home: SetupWizardPage(
+                  detectionService:
+                      _Detection(() async => throw StateError('offline')),
+                  readBackup: (device) async {
+                    reads.add(device);
+                    if (outcome == 'error') throw const FormatException();
+                    if (outcome == 'missing') return null;
+                    return AppConfiguration.decode(
+                        Uint8List.fromList(utf8.encode(jsonEncode({
+                      'format': 'proxly-app-configuration',
+                      'version': 1,
+                      'preferences': {'theme_mode': 'dark'},
+                      'devices': []
+                    }))));
                   }))));
-                }))));
-    await _goToConnection(tester);
-    expect(reads, isEmpty);
-    await tester.enterText(
-        find.byKey(const ValueKey('controller_address_field')), 'router.local');
-    final password = find.byKey(const ValueKey('ssh_secret_field'));
-    await tester.ensureVisible(password);
-    await tester.enterText(password, 'test-password');
-    FocusManager.instance.primaryFocus?.unfocus();
-    await tester.pumpAndSettle();
-    expect(reads, isEmpty);
-    await tester.tap(find.text('Finish setup'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(reads.single.host, 'router.local:9090');
-    expect(reads.single.sshPassword, 'test-password');
-    expect(find.text('Restore from router'), findsOneWidget);
-    expect((await SharedPreferences.getInstance()).getString('theme_mode'),
-        isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      await _goToConnection(tester);
+      expect(reads, isEmpty);
+      await tester.enterText(
+          find.byKey(const ValueKey('controller_address_field')),
+          'router.local');
+      final password = find.byKey(const ValueKey('ssh_secret_field'));
+      await tester.ensureVisible(password);
+      await tester.enterText(password, 'test-password');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      expect(reads, isEmpty);
+      await tester.tap(find.text('Finish setup'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(MainShell), findsOneWidget);
+      expect(reads, isEmpty);
+      final prefs = await SharedPreferences.getInstance();
+      final before = prefs.getString('theme_mode');
+      expect(before, isNotNull);
+      connection.reportStatus(connection.observe(), 200);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(reads.single.host, 'router.local:9090');
+      expect(reads.single.sshPassword, 'test-password');
+      expect(prefs.getString('theme_mode'), before);
+      if (outcome == 'restore' || outcome == 'skip') {
+        expect(find.text('Restore from router'), findsOneWidget);
+        await tester.tap(find.text(outcome == 'restore' ? 'Restore' : 'Skip'));
+      } else {
+        expect(find.text('Restore from router'), findsNothing);
+        expect(find.byKey(const ValueKey('app_feedback_banner')), findsNothing);
+      }
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(prefs.getString('theme_mode'),
+          outcome == 'restore' ? 'dark' : before);
+      expect((await ConnectionSettingsStore.instance.load()).sshPassword,
+          'test-password');
+      connection.reportOffline(connection.observe());
+      connection.reportStatus(connection.observe(), 200);
+      await tester.pump();
+      expect(reads, hasLength(1));
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('old detection cannot save changed inputs or duplicate requests',
       (tester) async {

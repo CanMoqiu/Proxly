@@ -1,3 +1,5 @@
+import '../widgets/zashboard_import_sheet.dart';
+import '../widgets/app_feedback.dart';
 import '../features/web_panel/panel_recovery.dart';
 import '../l10n/app_locale.dart';
 import 'dart:async';
@@ -81,7 +83,6 @@ class _ConnectionsPageState extends State<ConnectionsPage>
   late final int _deviceGeneration;
   late final String? _deviceId;
   bool get _currentDevice =>
-      _deviceId == null ||
       _deviceGeneration == ConnectionSettingsStore.instance.deviceGeneration;
   String get _prefLocalStorage =>
       ZashboardSettingsImportService.storageKeyFor(_deviceId);
@@ -110,52 +111,10 @@ class _ConnectionsPageState extends State<ConnectionsPage>
     injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
   );
 
-  static final UserScript _authStateCleanupScript = UserScript(
-    source: r"""
-      (function(){try{
-        const managedKeys = new Set([
-          'setup/api-list',
-          'setup/active-uuid',
-          'config/auto-theme',
-          'config/default-theme',
-          'config/dark-theme',
-          'config/language',
-          'config/connection-display-style',
-          'config/connection-sort-direction',
-          'config/connection-sort-type',
-          'config/connection-card-lines',
-          'config/use-connecticon-card',
-          'config/auto-import-settings',
-          'config/import-settings-url',
-          'config/auto-upgrade',
-          'config/auto-upgrade-core',
-          'config/check-upgrade-core',
-          'config/is-sidebar-collapsed',
-          'config/number-of-charts-in-sidebar',
-          'config/swipe-in-pages',
-          'config/swipe-in-tabs',
-          'config/two-columns',
-          'config/settings-page-two-columns',
-          'config/split-overview-page'
-        ]);
-        function isManagedKey(key) {
-          return managedKeys.has(key) ||
-            key.startsWith('cache/') ||
-            key.startsWith('config/table-') ||
-            key.startsWith('config/connection-') ||
-            /secret|token|password|authorization/i.test(key);
-        }
-        managedKeys.forEach(function(key) {
-          localStorage.removeItem(key);
-        });
-        for (let i = localStorage.length - 1; i >= 0; i--) {
-          const key = localStorage.key(i) || '';
-          if (isManagedKey(key)) {
-            localStorage.removeItem(key);
-          }
-        }
-      }catch(e){}})();
-    """,
+  late final UserScript _authStateCleanupScript = UserScript(
+    forMainFrameOnly: true,
+    source:
+        '(()=>{${ZashboardSettingsImportService.cleanup(_deviceId, pendingKey: WebPanelCoreSettingsSyncScript.pendingStorageKey)}})();',
     injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
   );
 
@@ -500,10 +459,22 @@ class _ConnectionsPageState extends State<ConnectionsPage>
       if (raw.isEmpty || raw == 'null') return false;
 
       try {
-        await ZashboardSettingsImportService.instance.importSnapshot(raw,
-            deviceId: _deviceId,
-            expectedGeneration: _deviceId == null ? null : _deviceGeneration);
+        final imported = await ZashboardSettingsImportService.instance
+            .importSnapshot(raw,
+                deviceId: _deviceId,
+                confirmReplace: (names) async =>
+                    mounted &&
+                    await ZashboardImportSheet.confirmIcons(context, names),
+                expectedGeneration: _deviceGeneration);
+        if (mounted && imported != null) {
+          AppFeedback.showSnackBar(
+              context, ZashboardImportSheet.summary(imported));
+        }
       } catch (error) {
+        if (mounted) {
+          AppFeedback.showSnackBar(context, tr('导入失败，请检查连接或文件格式后重试。'),
+              tone: AppFeedbackTone.error);
+        }
         debugPrint('[ConnectionsPage] 核心设置导入失败: ${error.runtimeType}');
       }
       await WebPanelSync.instance.reloadAllWebViews();
@@ -569,10 +540,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
       forMainFrameOnly: true,
     );
     var raw = prefs.getString(_prefLocalStorage);
-    if (raw == null || raw.isEmpty) {
-      _restoreUserScript = null;
-      return;
-    }
+    raw ??= '{}';
     try {
       final sanitized =
           await ZashboardSettingsImportService.instance.sanitizeSnapshot(raw);
@@ -581,7 +549,8 @@ class _ConnectionsPageState extends State<ConnectionsPage>
         return;
       }
       if (sanitized != raw) {
-        if (_currentDevice) await prefs.setString(_prefLocalStorage, sanitized);
+        await ZashboardSettingsImportService.commit(
+            prefs, _prefLocalStorage, raw, sanitized, _deviceGeneration);
         raw = sanitized;
       }
     } catch (_) {
@@ -589,7 +558,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
       return;
     }
 
-    final b64 = base64Encode(utf8.encode(raw));
+    final b64 = ZashboardSettingsImportService.forWebView(raw, prefs);
     final pendingKey =
         jsonEncode(WebPanelCoreSettingsSyncScript.pendingStorageKey);
     _restoreUserScript = UserScript(
@@ -738,41 +707,7 @@ class _ConnectionsPageState extends State<ConnectionsPage>
         source: """
       (function(){try{
         const encodedPrefs = $encodedLiteral;
-        const managedKeys = new Set([
-          'setup/api-list',
-          'setup/active-uuid',
-          'config/auto-theme',
-          'config/default-theme',
-          'config/dark-theme',
-          'config/language',
-          'config/connection-display-style',
-          'config/connection-sort-direction',
-          'config/connection-sort-type',
-          'config/connection-card-lines',
-          'config/use-connecticon-card',
-          'config/auto-import-settings',
-          'config/import-settings-url',
-          'config/auto-upgrade',
-          'config/auto-upgrade-core',
-          'config/check-upgrade-core',
-          'config/is-sidebar-collapsed',
-          'config/swipe-in-pages',
-          'config/swipe-in-tabs',
-          'config/two-columns',
-          'config/settings-page-two-columns',
-          'config/split-overview-page'
-        ]);
-        function isManagedKey(key) {
-          return managedKeys.has(key) ||
-            key.startsWith('cache/') ||
-            key.startsWith('config/table-') ||
-            key.startsWith('config/connection-') ||
-            /secret|token|password|authorization/i.test(key);
-        }
-        for (let i = localStorage.length - 1; i >= 0; i--) {
-          const key = localStorage.key(i) || '';
-          if (isManagedKey(key)) localStorage.removeItem(key);
-        }
+        ${ZashboardSettingsImportService.cleanup(_deviceId)}
         function base64ToUtf8(base64) {
           const binary = atob(base64);
           const bytes = new Uint8Array(binary.length);

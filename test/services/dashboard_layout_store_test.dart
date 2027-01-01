@@ -1,3 +1,6 @@
+import 'package:proxly/services/update_service.dart';
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proxly/services/dashboard_layout_store.dart';
@@ -6,6 +9,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('rejected settings writes restore previous values', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final platform = SharedPreferencesStorePlatform.instance;
+    SharedPreferencesStorePlatform.instance = _RejectWrites({});
+    addTearDown(() => SharedPreferencesStorePlatform.instance = platform);
+    final layout = DashboardLayoutStore();
+    addTearDown(layout.dispose);
+    await expectLater(
+        layout.setVisible(DashboardCardId.status, false), throwsStateError);
+    expect(layout.isVisible(DashboardCardId.status), isTrue);
+    await expectLater(UpdateService.instance.setAutomaticCheckEnabled(false),
+        throwsStateError);
+    expect(prefs.getBool('automatic_update_check_enabled'), isNull);
+  });
   test(
       'layout keeps order and visibility across launches and restores defaults',
       () async {
@@ -186,4 +204,11 @@ void main() {
     expect(restored.visible, visible);
     restored.dispose();
   });
+}
+
+class _RejectWrites extends InMemorySharedPreferencesStore {
+  _RejectWrites(super.data) : super.withData();
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async =>
+      false;
 }

@@ -35,10 +35,10 @@ class SettingsPage extends StatefulWidget {
   final RouterDetectionService? detectionService;
   final bool active;
   @override
-  State<SettingsPage> createState() => _SettingsPageState();
+  State<SettingsPage> createState() => SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage>
+class SettingsPageState extends State<SettingsPage>
     with TransientFeedbackStateMixin<SettingsPage> {
   final _deviceNameController = TextEditingController();
   final _hostController = TextEditingController();
@@ -168,6 +168,12 @@ class _SettingsPageState extends State<SettingsPage>
       clear: () => setState(() => _testResult = null),
     );
   }
+
+  bool get hasUnsavedChanges =>
+      !_saving &&
+      _hasLoadedSettings &&
+      ((_backendChoice != null && _backendChoice != _savedRouterTool) ||
+          _savedFields.entries.any((e) => e.key.text != e.value));
 
   void _restoreSavedController() {
     cancelFeedbackClear('connection_test');

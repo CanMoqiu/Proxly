@@ -1,3 +1,5 @@
+import 'package:proxly/services/zashboard_settings_import_service.dart';
+import 'package:proxly/services/web_panel_service.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -136,6 +138,15 @@ void main() {
 
   const jsc =
       '/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc';
+  final hasJsc = File(jsc).existsSync();
+  bool hasNode() {
+    try {
+      return Process.runSync('node', ['--version']).exitCode == 0;
+    } on ProcessException {
+      return false;
+    }
+  }
+
   test(
       'web content edits survive reapply and delayed native bridge availability',
       () {
@@ -143,22 +154,37 @@ void main() {
       ConnectionPanelPreferences.defaults(tablet: true),
       tablet: true,
     );
-    final result = Process.runSync(jsc, [
+    final result = Process.runSync(hasJsc ? jsc : 'node', [
       '-e',
       '''
 $_environment
+${WebPanelCoreSettingsSyncScript.build()}
+(()=>{${ZashboardSettingsImportService.cleanup('A', pendingKey: 'pending')}})();
+localStorage.setItem('config/icon-reflect-list','old');
+localStorage.setItem('config/proxy-sort-type','name');
+(()=>{${ZashboardSettingsImportService.cleanup('B', pendingKey: 'pending')}})();
+check(localStorage.getItem('config/icon-reflect-list')===null,'icons isolated');
+check(localStorage.getItem('config/proxy-sort-type')===null,'sort isolated');
 $script
 $script
 $_checks
 '''
     ]);
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
-  }, skip: !File(jsc).existsSync());
+  }, skip: !hasJsc && !hasNode());
 }
 
 const _environment = r'''
 const window = globalThis;
+class XMLHttpRequest {}
+class FileReader {
+  addEventListener(_, fn) {this.capture=fn;}
+  readAsText(data){this.result=data;this.capture();this.onload();}
+}
 class Storage {
+  get length(){return this.values.size;}
+  key(i){return Array.from(this.values.keys())[i];}
+  removeItem(k){this.values.delete(k);}
   constructor() { this.values = new Map(); }
   getItem(k) { return this.values.has(k) ? this.values.get(k) : null; }
   setItem(k,v) { this.values.set(String(k), String(v)); }
@@ -189,6 +215,12 @@ Promise.resolve().then(() => Promise.resolve()).then(() => {
   check(calls[0]['config/connection-card-lines'] === '[["host","close"]]', 'user content saved');
   check(calls[1]['config/show-full-proxy-chain'] === 'false', 'short-chain edit saved');
   check(calls.every(patch => !('clash_token' in patch)), 'unrelated keys excluded');
-  print('Connection content bridge checks passed');
+  const reader=new FileReader();
+  reader.onload=()=>localStorage.setItem('config/show-full-proxy-chain','true');
+  reader.readAsText('{"config/show-full-proxy-chain":"true"}');
+  check(window.__proxlyCoreImportPending,'file import intercepted');
+  check(calls.length===2,'no import writes to native settings');
+  check(localStorage.getItem('config/show-full-proxy-chain')==='false','preserve old value');
+  if(typeof print==='function') print('Connection content bridge checks passed');
 });
 ''';

@@ -71,6 +71,7 @@ class _NativeProxiesState extends State<NativeProxies> {
   bool busy = false, failed = false;
   String? _updatingProvider;
   bool _editingIcons = false;
+  int _testEpoch = 0;
   String query = '';
   @override
   void initState() {
@@ -86,6 +87,7 @@ class _NativeProxiesState extends State<NativeProxies> {
   @override
   void didUpdateWidget(NativeProxies oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.active && oldWidget.active) _testEpoch++;
     if (widget.active && !oldWidget.active) {
       _readProviderOrder();
       _run(_load);
@@ -123,6 +125,7 @@ class _NativeProxiesState extends State<NativeProxies> {
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     if (!valid) return;
+    delays.configure(prefs, device);
     icons = GroupIcons.read(prefs, device);
     await _refreshCatalog();
   }
@@ -297,7 +300,9 @@ class _NativeProxiesState extends State<NativeProxies> {
       testing.addAll(nodes);
       if (group) testingGroups.add(name);
     });
-    final providerNodes = Map.of(entries);
+    final epoch = _testEpoch;
+    Timer? progress;
+    final providerNodes = entries;
     final noticeKey = Object();
     var successes = 0;
     var finished = 0;
@@ -319,7 +324,10 @@ class _NativeProxiesState extends State<NativeProxies> {
       if (individual) {
         final queue = nodes.iterator;
         Future<void> worker() async {
-          while (valid && widget.active && queue.moveNext()) {
+          while (valid &&
+              widget.active &&
+              epoch == _testEpoch &&
+              queue.moveNext()) {
             final node = queue.current;
             try {
               final provider = providerNodes[node];
@@ -336,14 +344,19 @@ class _NativeProxiesState extends State<NativeProxies> {
               if (valid) record(node, 0);
             } finally {
               if (mounted && group) {
-                setState(() => testing.remove(node));
+                testing.remove(node);
                 finished++;
-                notify(
-                    tr('测速进度 {done}/{total}')
-                        .replaceAll('{done}', '$finished')
-                        .replaceAll('{total}', '${nodes.length}'),
-                    AppFeedbackTone.info,
-                    displayDuration: const Duration(seconds: 8));
+                progress ??= Timer(const Duration(milliseconds: 120), () {
+                  progress = null;
+                  if (!valid || !widget.active || epoch != _testEpoch) return;
+                  setState(() {});
+                  notify(
+                      tr('测速进度 {done}/{total}')
+                          .replaceAll('{done}', '$finished')
+                          .replaceAll('{total}', '${nodes.length}'),
+                      AppFeedbackTone.info,
+                      displayDuration: const Duration(seconds: 8));
+                });
               }
             }
           }
@@ -359,6 +372,15 @@ class _NativeProxiesState extends State<NativeProxies> {
         }
       }
       if (!valid) return;
+      progress?.cancel();
+      if (individual && group && finished < nodes.length) {
+        notify(
+            tr('测速已停止，完成 {done}/{total}')
+                .replaceAll('{done}', '$finished')
+                .replaceAll('{total}', '${nodes.length}'),
+            AppFeedbackTone.info);
+        return;
+      }
       if (!busy && widget.active) {
         try {
           await _refreshCatalog(afterTest: true);
@@ -381,6 +403,7 @@ class _NativeProxiesState extends State<NativeProxies> {
     } catch (_) {
       notify(tr('操作失败，请重试'), AppFeedbackTone.error);
     } finally {
+      progress?.cancel();
       pending.removeAll(nodes);
       if (mounted) {
         setState(() {
@@ -407,23 +430,14 @@ class _NativeProxiesState extends State<NativeProxies> {
         variant: AppButtonVariant.text,
         style: TextButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 5),
-            minimumSize: const Size(42, 40)),
+            minimumSize: const Size.square(AppControlLayout.touchTarget)),
         onPressed: tap,
         child: Text('$ms ms',
             style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: _latencyColor(ms),
+                color: delays.color(context, ms),
                 fontFeatures: const [FontFeature.tabularFigures()])));
-  }
-
-  Color _latencyColor(int ms) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return ms < 400
-        ? (dark ? Colors.green.shade300 : Colors.green.shade800)
-        : ms < 800
-            ? (dark ? Colors.amber.shade300 : Colors.orange.shade900)
-            : Theme.of(context).colorScheme.error;
   }
 
   String _description(Map? node) {
@@ -449,6 +463,13 @@ class _NativeProxiesState extends State<NativeProxies> {
     final groupIcon = node?['all'] is List
         ? GroupIcons.marker(name, overrides: icons, catalog: entries)
         : null;
+    final displayName = _name(name);
+    final flag = groupIcon == null ? GroupIcons.flag(displayName) : null;
+    final title = groupIcon != null
+        ? GroupIcons.label(displayName).$1
+        : flag == null
+            ? displayName
+            : displayName.replaceFirst(flag, '').trim();
     final target = ProxyLatency.target(entries, name);
     final canSelect =
         const {'Selector', 'Fallback', 'URLTest'}.contains(current['type']);
@@ -457,7 +478,7 @@ class _NativeProxiesState extends State<NativeProxies> {
         child: Material(
             color: scheme.surfaceContainerHigh,
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: AppControlLayout.buttonRadius,
                 side: selected
                     ? BorderSide(color: scheme.primary)
                     : BorderSide.none),
@@ -479,11 +500,17 @@ class _NativeProxiesState extends State<NativeProxies> {
                               child: Row(
                                 children: [
                                   if (groupIcon != null) groupIcon,
+                                  if (flag != null)
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 4),
+                                      child: ExcludeSemantics(
+                                        child: GroupIcons.emojiText(flag,
+                                            size: 15),
+                                      ),
+                                    ),
                                   Expanded(
                                       child: AdaptiveMarqueeText(
-                                    groupIcon == null
-                                        ? _name(name)
-                                        : GroupIcons.label(_name(name)).$1,
+                                    title,
                                     startDelay: const Duration(seconds: 1),
                                     style: const TextStyle(
                                         fontSize: 15,
@@ -518,8 +545,8 @@ class _NativeProxiesState extends State<NativeProxies> {
                             child: CircleAvatar(
                                 radius: 10,
                                 backgroundColor: scheme.primary,
-                                child: const Icon(Icons.check_rounded,
-                                    size: 15, color: Colors.white))),
+                                child: Icon(Icons.check_rounded,
+                                    size: 15, color: scheme.onPrimary))),
                     ])))));
   }
 
@@ -602,9 +629,8 @@ class _NativeProxiesState extends State<NativeProxies> {
                                               ? Icon(Icons.hub_outlined,
                                                   color: scheme.primary,
                                                   size: 23)
-                                              : Text(emoji,
-                                                  style: const TextStyle(
-                                                      fontSize: 22)))))),
+                                              : GroupIcons.emojiText(emoji,
+                                                  size: 22))))),
                           const SizedBox(width: 4),
                           Expanded(
                               child: subscriptions
@@ -644,7 +670,7 @@ class _NativeProxiesState extends State<NativeProxies> {
                             Text('$selectedDelay ms',
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: _latencyColor(selectedDelay),
+                                  color: delays.color(context, selectedDelay),
                                   fontFeatures: const [
                                     FontFeature.tabularFigures()
                                   ],
@@ -892,7 +918,7 @@ class _NativeProxiesState extends State<NativeProxies> {
             sliver: DecoratedSliver(
                 decoration: BoxDecoration(
                     color: scheme.surface,
-                    borderRadius: BorderRadius.circular(16)),
+                    borderRadius: AppControlLayout.groupRadius),
                 sliver: SliverMainAxisGroup(slivers: [
                   _header(group, open, selected, columns, height),
                   _nodeRows(group, open, nodes, columns, width, height)
@@ -902,56 +928,40 @@ class _NativeProxiesState extends State<NativeProxies> {
           controller: scroll,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
-            SliverAppBar(
-                primary: false,
-                floating: true,
-                snap: true,
-                toolbarHeight: 60 +
-                    PanelToolbar.shadowHeight +
-                    math.max(
-                        0, MediaQuery.textScalerOf(context).scale(16) - 16),
-                automaticallyImplyLeading: false,
-                titleSpacing: 0,
-                scrolledUnderElevation: 0,
-                backgroundColor: Colors.transparent,
-                flexibleSpace: PanelToolbar(
-                    child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 3),
-                        child: Row(children: [
-                          Expanded(
-                            child: PanelSearchField(
-                              active: widget.active,
-                              controller: search,
-                              decoration: InputDecoration(
-                                isDense: true,
-                                hintText: tr(subscriptions ? '搜索订阅组' : '搜索节点组'),
-                                prefixIcon: const Icon(Icons.search),
-                                suffixIcon: query.isEmpty
-                                    ? null
-                                    : AppIconButton(
-                                        tooltip: tr('清空'),
-                                        icon: const Icon(Icons.close),
-                                        onPressed: () {
-                                          search.clear();
-                                          setState(() => query = '');
-                                        },
-                                      ),
+            PanelToolbar.floatingSearch(context,
+                child: Row(children: [
+                  Expanded(
+                    child: PanelSearchField(
+                      active: widget.active,
+                      controller: search,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: tr(subscriptions ? '搜索订阅组' : '搜索节点组'),
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: query.isEmpty
+                            ? null
+                            : AppIconButton(
+                                tooltip: tr('清空'),
+                                icon: const Icon(Icons.close),
+                                onPressed: () {
+                                  search.clear();
+                                  setState(() => query = '');
+                                },
                               ),
-                              onChanged: (value) => setState(
-                                  () => query = value.trim().toLowerCase()),
-                            ),
-                          ),
-                          if (!subscriptions) ...[
-                            const SizedBox(width: 6),
-                            AppIconButton(
-                              tooltip: tr('代理组图标'),
-                              icon: const Icon(Icons.image_outlined, size: 22),
-                              onPressed:
-                                  groups.isEmpty ? null : _editGroupIcons,
-                            ),
-                          ],
-                        ])))),
+                      ),
+                      onChanged: (value) =>
+                          setState(() => query = value.trim().toLowerCase()),
+                    ),
+                  ),
+                  if (!subscriptions) ...[
+                    const SizedBox(width: 6),
+                    AppIconButton(
+                      tooltip: tr('代理组图标'),
+                      icon: const Icon(Icons.image_outlined, size: 22),
+                      onPressed: groups.isEmpty ? null : _editGroupIcons,
+                    ),
+                  ],
+                ])),
             if (waitingForOrder)
               const SliverToBoxAdapter(
                 child: Padding(
@@ -962,7 +972,9 @@ class _NativeProxiesState extends State<NativeProxies> {
             else if (slivers.isEmpty)
               SliverToBoxAdapter(
                   child: Center(
-                      child: Text(tr(subscriptions ? '暂无订阅' : '暂无代理组')))),
+                      child: Text(tr(query.isNotEmpty
+                          ? (subscriptions ? '没有匹配的订阅' : '没有匹配的代理组')
+                          : (subscriptions ? '暂无订阅' : '暂无代理组'))))),
             SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 sliver: SliverMainAxisGroup(slivers: slivers)),

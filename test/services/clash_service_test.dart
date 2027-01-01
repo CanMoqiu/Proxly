@@ -48,6 +48,81 @@ void main() {
     expect(entries.last.destinationPort, '443');
   });
 
+  test('malformed peers cannot hide valid IPv6 or empty endpoints', () async {
+    final body = jsonEncode({
+      'connections': [
+        null,
+        {
+          'id': 'bad',
+          'metadata': {'sourceIP': 123},
+          'chains': [null],
+          'upload': '10'
+        },
+        {
+          'id': 'ok',
+          'metadata': {'destinationIP': '2001:db8::1', 'destinationPort': 443}
+        }
+      ]
+    });
+    final api = ClashService.forTesting(
+        config: const ClashConfig(host: 'router.local:9090', token: ''),
+        client: MockClient((_) async => http.Response(body, 200)));
+    final items = (await api.getTrafficSnapshot())['connections']
+        as List<ConnectionEntry>;
+    expect(items.map((e) => e.host), ['—', '[2001:db8::1]:443']);
+    expect(items.first.upload, 10);
+  });
+
+  test('iOS summaries ignore braces inside strings and keep trailing totals',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final bytes = utf8.encode(jsonEncode({
+      'connections': [
+        for (var i = 0; i < 2000; i++)
+          {
+            'id': '$i',
+            'metadata': {'host': '"}],{['}
+          }
+      ],
+      'downloadTotal': 12,
+      'uploadTotal': 34
+    }));
+    final api = ClashService.forTesting(
+        config: const ClashConfig(host: 'router.local:9090', token: ''),
+        client: MockClient((_) async => http.Response.bytes(bytes, 200)));
+    expect(await api.getTrafficSnapshot(includeConnections: false),
+        {'count': 2000, 'downloadTotal': 12, 'uploadTotal': 34});
+  });
+
+  for (final count in [1000, 3000, 8000]) {
+    test('large controller summary and details agree for $count connections',
+        () async {
+      final bytes = utf8.encode(jsonEncode({
+        'downloadTotal': 42,
+        'connections': [
+          for (int i = 0; i < count; i++)
+            {
+              'id': 'id$i',
+              'metadata': {
+                'host': 'node$i.example.org',
+                'sourceIP': '10.0.0.1'
+              },
+              'chains': ['out', 'proxy']
+            }
+        ],
+        'uploadTotal': 55
+      }));
+      final api = ClashService.forTesting(
+          config: const ClashConfig(host: 'router.local:9090', token: ''),
+          client: MockClient((_) async => http.Response.bytes(bytes, 200)));
+      final summary = await api.getTrafficSnapshot(includeConnections: false);
+      final full = await api.getTrafficSnapshot();
+      expect((full.remove('connections') as List).length, count);
+      expect(summary, full);
+    });
+  }
+
   group('close individual connection', () {
     for (final code in [204, 401, 500]) {
       test('validates HTTP $code before reporting success', () async {

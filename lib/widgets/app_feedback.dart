@@ -20,16 +20,9 @@ abstract final class AppFeedback {
     Object? noticeKey,
     Duration? duration,
   }) {
-    final palette = AppPalette.of(context);
-    final accent = switch (tone) {
-      AppFeedbackTone.info => Theme.of(context).colorScheme.primary,
-      AppFeedbackTone.success => palette.success,
-      AppFeedbackTone.warning => palette.warning,
-      AppFeedbackTone.error => palette.error,
-    };
     final overlay = Overlay.of(context, rootOverlay: true);
     final stack = _stacks[overlay] ??= _FeedbackStack(overlay);
-    stack.show(noticeKey ?? Object(), message, tone, accent, palette, duration);
+    stack.show(noticeKey ?? Object(), message, tone, duration);
   }
 }
 
@@ -40,18 +33,14 @@ class _FeedbackStack {
   final notices = <Object, _FeedbackNotice>{};
   OverlayEntry? entry;
 
-  void show(Object id, String message, AppFeedbackTone tone, Color accent,
-      AppPalette palette, Duration? duration) {
+  void show(
+      Object id, String message, AppFeedbackTone tone, Duration? duration) {
     final notice = notices[id] ??= _FeedbackNotice();
     notice.timer?.cancel();
     notice.banner = _AppFeedbackBanner(
       key: notice.key,
       message: message,
       tone: tone,
-      accent: accent,
-      backgroundColor: palette.surface,
-      textColor: palette.textPrimary,
-      borderColor: accent.withValues(alpha: .7),
     );
     notice.key.currentState?.show();
     final current = entry;
@@ -152,19 +141,10 @@ class _FeedbackStackViewState extends State<_FeedbackStackView> {
 class _AppFeedbackBanner extends StatefulWidget {
   final String message;
   final AppFeedbackTone tone;
-  final Color accent;
-  final Color backgroundColor;
-  final Color textColor;
-  final Color borderColor;
-
   const _AppFeedbackBanner({
     super.key,
     required this.message,
     required this.tone,
-    required this.accent,
-    required this.backgroundColor,
-    required this.textColor,
-    required this.borderColor,
   });
 
   @override
@@ -212,6 +192,13 @@ class _AppFeedbackBannerState extends State<_AppFeedbackBanner>
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
+    final palette = AppPalette.of(context);
+    final accent = switch (widget.tone) {
+      AppFeedbackTone.info => Theme.of(context).colorScheme.accentInk,
+      AppFeedbackTone.success => palette.success,
+      AppFeedbackTone.warning => palette.warning,
+      AppFeedbackTone.error => palette.error,
+    };
     final keyboardInset = media.viewInsets.bottom;
     final restingBottom =
         keyboardInset > 0 ? keyboardInset + 12 : media.viewPadding.bottom + 80;
@@ -230,12 +217,13 @@ class _AppFeedbackBannerState extends State<_AppFeedbackBanner>
             opacity: _fade,
             child: Material(
               key: const ValueKey('app_feedback_banner'),
-              color: widget.backgroundColor,
+              color: palette.surface,
+              surfaceTintColor: Colors.transparent,
               elevation: 6,
               shadowColor: Colors.black.withValues(alpha: 0.24),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(8),
-                side: BorderSide(color: widget.borderColor),
+                side: BorderSide(color: palette.border),
               ),
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: maxBannerHeight),
@@ -257,7 +245,7 @@ class _AppFeedbackBannerState extends State<_AppFeedbackBanner>
                                   : widget.tone == AppFeedbackTone.success
                                       ? Icons.check_circle_outline_rounded
                                       : Icons.info_outline_rounded,
-                          color: widget.accent,
+                          color: accent,
                           size: 20,
                         ),
                       ),
@@ -266,7 +254,7 @@ class _AppFeedbackBannerState extends State<_AppFeedbackBanner>
                         child: SingleChildScrollView(
                           child: Text(
                             widget.message,
-                            style: TextStyle(color: widget.textColor),
+                            style: TextStyle(color: palette.textPrimary),
                           ),
                         ),
                       ),

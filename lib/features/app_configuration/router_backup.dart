@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../services/clash_host_validator.dart';
 import '../../services/connection_settings_store.dart';
 import '../../services/ssh_service.dart';
+import '../../services/ssh_host_trust_service.dart';
 import 'app_configuration.dart';
 
 class MissingRouterBackup implements Exception {}
@@ -72,7 +73,8 @@ mv -f "\$tmp" $path
     if (device.sshPassword.isEmpty) return null;
     try {
       final bytes = await _transfer(
-          ConnectionSettingsStore.instance.deviceGeneration, device);
+          ConnectionSettingsStore.instance.deviceGeneration, device,
+          silent: true);
       return AppConfiguration.decode(bytes);
     } on MissingRouterBackup {
       return null;
@@ -81,7 +83,7 @@ mv -f "\$tmp" $path
 
   static Future<Uint8List> _transfer(
       int generation, ConnectionSettings settings,
-      {Uint8List? upload}) {
+      {Uint8List? upload, bool silent = false}) {
     final store = ConnectionSettingsStore.instance;
     return store.runRemoteOperation(() async {
       final host = ClashHostValidator.parseEndpoint(settings.host)!.hostname;
@@ -104,6 +106,13 @@ mv -f "\$tmp" $path
         }
         return output;
       },
+          onVerifyHostKey: silent
+              ? (type, fingerprint) => SshHostTrustService.instance.verify(
+                  host, settings.sshPort, type, fingerprint,
+                  deviceId: settings.deviceId,
+                  expectedGeneration: generation,
+                  allowPrompt: false)
+              : null,
           port: settings.sshPort,
           deviceId: settings.deviceId,
           expectedGeneration: generation,

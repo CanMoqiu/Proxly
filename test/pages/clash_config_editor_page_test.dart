@@ -1,3 +1,4 @@
+import 'package:proxly/theme/app_theme.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
@@ -1030,7 +1031,7 @@ tail: true''');
       tester
           .widget<Icon>(find.byKey(const ValueKey('yaml_editor_save_icon')))
           .color,
-      const Color(0xFF858585),
+      AppPalette.light.textDisabled,
     );
 
     await tester.pumpWidget(build(dirty: true));
@@ -1038,7 +1039,7 @@ tail: true''');
       tester
           .widget<Icon>(find.byKey(const ValueKey('yaml_editor_save_icon')))
           .color,
-      Colors.white,
+      AppPalette.light.textPrimary,
     );
     await tester.tap(find.byKey(const ValueKey('yaml_editor_save')));
     expect(saves, 1);

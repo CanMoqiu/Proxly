@@ -78,10 +78,10 @@ class YamlEditorShortcutBar extends StatelessWidget {
           child: Container(
             key: const ValueKey('yaml_editor_shortcut_bar'),
             height: 80,
-            decoration: const BoxDecoration(
-              color: _YamlEditorSurface._sideBg,
+            decoration: BoxDecoration(
+              color: AppPalette.of(context).inputBackground,
               border: Border(
-                top: BorderSide(color: _YamlEditorSurface._border, width: 1),
+                top: BorderSide(color: AppPalette.of(context).border, width: 1),
               ),
             ),
             child: Padding(
@@ -284,8 +284,8 @@ class _EditorTextKey extends StatelessWidget {
                   maxLines: 1,
                   style: TextStyle(
                     color: enabled
-                        ? _YamlEditorSurface._text
-                        : _YamlEditorSurface._muted,
+                        ? AppPalette.of(context).textPrimary
+                        : AppPalette.of(context).textSecondary,
                     fontSize: label == 'TAB' ? 12 : 16,
                     fontFamily: 'ProxlyMono',
                   ),
@@ -364,8 +364,8 @@ class _EditorRepeatIconKeyState extends State<_EditorRepeatIconKey> {
             widget.icon,
             size: 22,
             color: widget.enabled
-                ? _YamlEditorSurface._text
-                : _YamlEditorSurface._muted,
+                ? AppPalette.of(context).textPrimary
+                : AppPalette.of(context).textSecondary,
           ),
         ),
       ),
@@ -382,7 +382,7 @@ class _ShortcutDivider extends StatelessWidget {
       width: 1,
       height: 52,
       margin: const EdgeInsets.symmetric(horizontal: 4),
-      color: _YamlEditorSurface._border,
+      color: AppPalette.of(context).border,
     );
   }
 }

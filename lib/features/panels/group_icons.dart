@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:math';
 
@@ -14,6 +15,19 @@ class GroupIcons {
   static const key = 'config/icon-reflect-list';
   static final _emoji =
       RegExp(r'[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F\u20E3]', unicode: true);
+  static final _flag = RegExp(r'^[\u{1F1E6}-\u{1F1FF}]{2}$', unicode: true);
+
+  static String? flag(String name) =>
+      name.characters.where(_flag.hasMatch).firstOrNull;
+
+  static Text emojiText(String emoji, {required double size}) => Text(
+        emoji,
+        style: TextStyle(
+          fontSize: size,
+          fontFamily: _flag.hasMatch(emoji) ? 'ProxlyFlags' : null,
+        ),
+      );
+
   static (String, String?) label(String name) {
     final parts = name.characters;
     final title = parts.where((s) => !_emoji.hasMatch(s)).join().trim();
@@ -36,12 +50,31 @@ class GroupIcons {
     };
   }
 
+  static String? _lastRaw;
+  static Map<String, Map<String, dynamic>> _lastIcons = const {};
+  static final _images = <String, Uint8List>{};
+  static Uint8List _bytes(String src) {
+    final cached = _images.remove(src);
+    if (cached != null) return _images[src] = cached;
+    final bytes = UriData.parse(src).contentAsBytes();
+    if (bytes.length > 512 * 1024) return bytes;
+    if (_images.length >= 12) _images.remove(_images.keys.first);
+    return _images[src] = bytes;
+  }
+
   static Map<String, Map<String, dynamic>> read(
       SharedPreferences prefs, String? id) {
     try {
-      return parse(
+      final raw =
           prefs.getString(ZashboardSettingsImportService.storageKeyFor(id)) ??
-              '{}');
+              '{}';
+      if (raw != _lastRaw) {
+        final parsed = parse(raw);
+        _lastIcons = Map.unmodifiable(parsed.map((key, value) =>
+            MapEntry(key, Map<String, dynamic>.unmodifiable(value))));
+        _lastRaw = raw;
+      }
+      return _lastIcons;
     } on FormatException {
       return {};
     }
@@ -65,19 +98,36 @@ class GroupIcons {
     final prefs = await SharedPreferences.getInstance();
     final storageKey = ZashboardSettingsImportService.storageKeyFor(device);
     final oldRaw = prefs.getString(storageKey);
+    final raw =
+        mergedSnapshot(oldRaw, changes, token: (await store.load()).token);
+    store.requireDeviceGeneration(generation);
+    if (device != store.activeDevice?.id ||
+        prefs.getString(storageKey) != oldRaw) {
+      throw StateError('Panel settings changed');
+    }
+    await ZashboardSettingsImportService.commit(
+        prefs, storageKey, oldRaw, raw, generation);
+    return parse(raw);
+  }
+
+  static String mergedSnapshot(String? oldRaw, Map<String, String?> changes,
+      {required String token}) {
     final root = jsonDecode(oldRaw ?? '{}');
     if (root is! Map<String, dynamic>) {
       throw const FormatException('Invalid panel settings');
     }
     final value = root[key];
-    final entries = value is String ? jsonDecode(value) : value;
-    if (entries != null && entries is! List) {
-      throw const FormatException('Invalid group icon settings');
+    List entries = const [];
+    try {
+      final decoded = value is String ? jsonDecode(value) : value;
+      if (decoded is List) entries = decoded;
+    } on FormatException {
+      // A new valid edit repairs a corrupt list without dropping other settings.
     }
 
     final items = <dynamic>[];
     final pending = Map<String, String?>.of(changes);
-    for (final item in entries as List? ?? const []) {
+    for (final item in entries) {
       final group = item is Map ? item['name'] : null;
       if (group is! String || !changes.containsKey(group)) {
         items.add(item);
@@ -96,9 +146,7 @@ class GroupIcons {
     }
 
     final encoded = jsonEncode(items);
-    final safe = await ZashboardSettingsImportService.instance
-        .sanitizeEntries(jsonEncode({key: encoded}));
-    if (safe == null || safe.acceptedCount != 1) {
+    if (!ZashboardSettingsImportService.isSafeDisplayValue(encoded, token)) {
       throw const FormatException('Unsafe group icon settings');
     }
     final next = {...root, key: encoded};
@@ -107,15 +155,7 @@ class GroupIcons {
     if (utf8.encode(raw).length > ZashboardConfigValidator.maxBytes) {
       throw const FormatException('Panel settings exceed the size limit');
     }
-    store.requireDeviceGeneration(generation);
-    if (device != store.activeDevice?.id ||
-        prefs.getString(storageKey) != oldRaw) {
-      throw StateError('Panel settings changed');
-    }
-    if (!await prefs.setString(storageKey, raw)) {
-      throw StateError('Could not save group icon settings');
-    }
-    return parse(raw);
+    return raw;
   }
 
   static String _newId() {
@@ -177,9 +217,8 @@ class GroupIcons {
             : null;
     final (_, emoji) = label(name);
     if (source == null && emoji == null) return null;
-    final fallback = emoji == null
-        ? const SizedBox.shrink()
-        : Text(emoji, style: const TextStyle(fontSize: 12));
+    final fallback =
+        emoji == null ? const SizedBox.shrink() : emojiText(emoji, size: 12);
     return ExcludeSemantics(
       child: _InlineIconGap(
         child: image(source, fallback, size: 16),
@@ -207,7 +246,7 @@ class GroupIcons {
         );
       }
       if (src.startsWith('data:image/') && src.contains(';base64,')) {
-        final bytes = UriData.parse(src).contentAsBytes();
+        final bytes = _bytes(src);
         if (src.startsWith('data:image/svg+xml')) {
           return SvgPicture.memory(bytes,
               width: size,

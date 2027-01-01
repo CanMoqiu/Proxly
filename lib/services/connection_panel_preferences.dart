@@ -236,7 +236,7 @@ class ConnectionPanelPreferences {
   Storage.prototype.setItem = function(key, value) {
     const old = this.getItem(key);
     originalSet.call(this, key, value);
-    if (this === window.localStorage && !applying && keys.has(String(key)) &&
+    if (this === window.localStorage && !applying && !window.__proxlyCoreImportPending && keys.has(String(key)) &&
         String(value).length <= 8192 && old !== String(value)) {
       pending[String(key)] = String(value);
       flush();

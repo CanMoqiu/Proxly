@@ -19,9 +19,11 @@ class PassWallPanel extends StatefulWidget {
     super.key,
     required this.active,
     required this.generation,
+    this.onConnected,
     this.adapter = const PassWallAdapter(),
   });
 
+  final VoidCallback? onConnected;
   final bool active;
   final int generation;
   final PassWallAdapter adapter;
@@ -89,6 +91,7 @@ class _PassWallPanelState extends State<PassWallPanel> {
         _status = status;
         _error = null;
       });
+      widget.onConnected?.call();
     } catch (error) {
       if (!mounted || generation != widget.generation) return;
       setState(() {

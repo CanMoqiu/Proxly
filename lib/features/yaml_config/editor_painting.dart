@@ -9,7 +9,9 @@ class YamlLineNumberPainter extends CustomPainter {
   final double verticalOffset;
   final double gutterWidth;
 
+  final AppPalette palette;
   const YamlLineNumberPainter({
+    this.palette = AppPalette.light,
     required this.lineCount,
     required this.cursorLine,
     required this.verticalOffset,
@@ -22,7 +24,7 @@ class YamlLineNumberPainter extends CustomPainter {
       Offset(gutterWidth - 0.5, 0),
       Offset(gutterWidth - 0.5, size.height),
       Paint()
-        ..color = _YamlEditorSurface._border
+        ..color = palette.border
         ..strokeWidth = 1,
     );
 
@@ -42,8 +44,8 @@ class YamlLineNumberPainter extends CustomPainter {
             height: 1.46,
             fontFamily: 'ProxlyMono',
             color: line == cursorLine
-                ? _YamlEditorSurface._text
-                : _YamlEditorSurface._muted,
+                ? palette.textPrimary
+                : palette.textSecondary,
           ),
         ),
         textDirection: TextDirection.ltr,
@@ -64,7 +66,8 @@ class YamlLineNumberPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant YamlLineNumberPainter oldDelegate) {
-    return oldDelegate.lineCount != lineCount ||
+    return oldDelegate.palette != palette ||
+        oldDelegate.lineCount != lineCount ||
         oldDelegate.cursorLine != cursorLine ||
         oldDelegate.verticalOffset != verticalOffset ||
         oldDelegate.gutterWidth != gutterWidth;
@@ -112,6 +115,7 @@ class YamlLineNumberLayer extends StatelessWidget {
             offset: Offset(-horizontal, 0),
             child: CustomPaint(
               painter: YamlLineNumberPainter(
+                palette: AppPalette.of(context),
                 lineCount: controller.lineCount,
                 cursorLine: cursorLine,
                 verticalOffset: vertical,
@@ -313,7 +317,9 @@ class YamlIndentGuidePainter extends CustomPainter {
   final double characterWidth;
   final double devicePixelRatio;
 
+  final AppPalette palette;
   const YamlIndentGuidePainter({
+    this.palette = AppPalette.light,
     required this.model,
     required this.activeLine,
     required this.horizontalOffset,
@@ -345,10 +351,10 @@ class YamlIndentGuidePainter extends CustomPainter {
     final last = visibleEnd.clamp(first + 1, model.lines.length).toInt();
     final physicalPixel = 1 / devicePixelRatio;
     final inactivePaint = Paint()
-      ..color = _YamlEditorSurface._muted.withValues(alpha: 0.20)
+      ..color = palette.textSecondary.withValues(alpha: 0.20)
       ..strokeWidth = physicalPixel;
     final activePaint = Paint()
-      ..color = _YamlEditorSurface._muted.withValues(alpha: 0.58)
+      ..color = palette.textSecondary.withValues(alpha: 0.58)
       ..strokeWidth = physicalPixel;
     final activeDepth = model.depthForLine(activeLine);
 
@@ -379,7 +385,8 @@ class YamlIndentGuidePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant YamlIndentGuidePainter oldDelegate) {
-    return oldDelegate.model != model ||
+    return oldDelegate.palette != palette ||
+        oldDelegate.model != model ||
         oldDelegate.activeLine != activeLine ||
         oldDelegate.horizontalOffset != horizontalOffset ||
         oldDelegate.verticalOffset != verticalOffset ||
@@ -503,6 +510,7 @@ class _YamlIndentGuideLayerState extends State<YamlIndentGuideLayer> {
           return CustomPaint(
             key: const ValueKey('yaml_indent_guides'),
             painter: YamlIndentGuidePainter(
+              palette: AppPalette.of(context),
               model: _model,
               activeLine: _activeLine,
               horizontalOffset: horizontal,

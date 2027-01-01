@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../panels/group_icon_import.dart';
+import '../panels/group_icons.dart';
 import '../../l10n/app_locale.dart';
 import '../../theme/appearance.dart';
 import '../../services/clash_host_validator.dart';
@@ -17,7 +19,11 @@ import '../../services/optional_settings_visibility.dart';
 import '../../services/router_tool.dart';
 
 class AppConfiguration {
-  const AppConfiguration._(this._preferences, this._devices, this._panels);
+  final bool replaceIcons;
+  int mergedIconCount = 0;
+  int skippedIconCount = 0;
+  AppConfiguration._(this._preferences, this._devices, this._panels,
+      {this.replaceIcons = true});
 
   static const maxBytes = 5 * 1024 * 1024;
   static const _format = 'proxly-app-configuration';
@@ -27,6 +33,8 @@ class AppConfiguration {
     AppLocaleController.preferenceKey: 'en',
     'show_floating_ball': false,
     'show_console_button': false,
+    'native_rules_show_now': true,
+    'native_rules_show_latency': true,
     ConnectionPanelPreferences.useZashboardTabsKey: false,
     'automatic_update_check_enabled': true,
     'update_channel': 'stable',
@@ -49,7 +57,40 @@ class AppConfiguration {
   bool? get useZashboardTabs =>
       _preferences[ConnectionPanelPreferences.useZashboardTabsKey] as bool?;
 
-  static Future<Uint8List> export() async {
+  int get iconCount => _panels.values
+      .fold(0, (total, panel) => total + (panel['icons']?.length ?? 0));
+  Future<bool> hasIconConflicts({String? firstId}) async {
+    if (iconCount == 0) return false;
+    final prefs = await SharedPreferences.getInstance();
+    final profiles = await ConnectionSettingsStore.instance.loadDevices();
+    for (final device in _devices) {
+      final icons = _panels[device.name]?['icons'];
+      if (icons == null) continue;
+      final ids = firstId != null && device == firstDevice
+          ? [firstId]
+          : [
+              for (final p in profiles)
+                if (!p.isDemo &&
+                    p.sshPort == device.sshPort &&
+                    ClashHostValidator.normalizeAddress(p.host).toLowerCase() ==
+                        device.host.toLowerCase())
+                  p.id
+            ];
+      for (final id in ids) {
+        final old = GroupIcons.read(prefs, id);
+        if (icons.entries.any(
+            (e) => old.containsKey(e.key) && old[e.key]!['icon'] != e.value)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  AppConfiguration keepingExistingIcons() =>
+      AppConfiguration._(_preferences, _devices, _panels, replaceIcons: false);
+
+  static Future<Uint8List> export({void Function(int)? onSkippedIcons}) async {
     final prefs = await SharedPreferences.getInstance();
     final store = ConnectionSettingsStore.instance;
     final devices =
@@ -76,7 +117,7 @@ class AppConfiguration {
             'host': ClashHostValidator.normalizeAddress(device.host),
             'sshPort': device.sshPort,
             'routerTool': device.routerTool.name,
-            'panel': _panelSettings(prefs, device.id),
+            'panel': await _panelSettings(prefs, device.id, onSkippedIcons),
           },
       ],
     };
@@ -100,7 +141,6 @@ class AppConfiguration {
     'config/truncate-proxy-name',
     'config/use-smart-group-sort',
     'config/independent-latency-test',
-    'config/disable-pull-to-refresh',
     'config/dashboard-transparent',
     'config/show-statistics-when-sidebar-collapsed',
     'config/emoji',
@@ -176,17 +216,65 @@ class AppConfiguration {
     return const {};
   }
 
-  static Map<String, Map<String, String>> _panelSettings(
-          SharedPreferences prefs, String id) =>
-      _safePanel({
-        for (final e in _panelKeys(id).entries)
-          e.key: _storedMap(prefs, e.value)
+  static Future<Map<String, Map<String, String>>> _panelSettings(
+      SharedPreferences prefs, String id, void Function(int)? skipped) async {
+    final stored = {
+      for (final e in _panelKeys(id).entries) e.key: _storedMap(prefs, e.value)
+    };
+    final panel = _safePanel(stored);
+    final icons = stored['display']?[GroupIcons.key];
+    if (icons != null) {
+      final settings = await ConnectionSettingsStore.instance.loadDevice(id);
+      final Map<String, String> values;
+      try {
+        values = await _validatedIcons(icons, skipped: skipped);
+      } on FormatException {
+        skipped?.call(1);
+        // A damaged optional mapping must not block the rest of the backup.
+        return panel;
+      }
+      final count = values.length;
+      values.removeWhere((name, value) =>
+          !ZashboardSettingsImportService.isSafeDisplayValue(
+              jsonEncode([name, value]), settings.token) ||
+          (settings.sshPassword.isNotEmpty &&
+              (name.contains(settings.sshPassword) ||
+                  value.contains(settings.sshPassword))));
+      skipped?.call(count - values.length);
+      if (values.isNotEmpty) panel['icons'] = values;
+    }
+    return panel;
+  }
+
+  static Future<Map<String, String>> _validatedIcons(Object icons,
+      {void Function(int)? skipped}) async {
+    final data = utf8.encode(jsonEncode({GroupIcons.key: icons}));
+    final result = await GroupIconFiles.decodeZashboard(data);
+    final safe = Map.of(result.icons)
+      ..removeWhere((_, value) {
+        if (value.startsWith('data:')) return false;
+        final uri = Uri.parse(value);
+        return uri.queryParameters.keys.any((key) => RegExp(
+                r'token|secret|password|signature|auth|api[_-]?key',
+                caseSensitive: false)
+            .hasMatch(key));
       });
+    skipped?.call(result.skipped + result.icons.length - safe.length);
+    return safe;
+  }
 
   static Map<String, Map<String, String>> _safePanel(Object? data) {
     if (data == null) return {};
     if (data is! Map) throw const FormatException('Invalid panel');
     final result = <String, Map<String, String>>{};
+    if (data['icons'] case final Map icons) {
+      final values = <String, String>{
+        for (final entry in icons.entries)
+          if (entry.key is String && entry.value is String)
+            entry.key: entry.value
+      };
+      if (values.isNotEmpty) result['icons'] = values;
+    }
     for (final type in ['phone', 'tablet', 'display']) {
       final raw = data[type];
       if (raw == null) continue;
@@ -317,6 +405,30 @@ class AppConfiguration {
             .importDevices(_devices, stagePreferences: stage),
       );
 
+  // Router uploads always put the source device first. Map its panel to
+  // the newly connected profile without rewriting its identity or credentials.
+  Future<void> restoreAfterConnection(String deviceId, int generation) =>
+      _apply(_preferences, (stage) async {
+        final store = ConnectionSettingsStore.instance;
+        void checkDevice() {
+          store.requireDeviceGeneration(generation);
+          if (store.activeDevice?.id != deviceId) {
+            throw StateError('Device changed');
+          }
+        }
+
+        checkDevice();
+        final current = {if (firstDevice != null) firstDevice!.name: deviceId};
+        if (_devices.length <= 1) {
+          await stage(current);
+          checkDevice();
+          return;
+        }
+        await store.importDevices(_devices.skip(1).toList(),
+            expectedGeneration: generation,
+            stagePreferences: (ids) => stage({...ids, ...current}));
+      });
+
   Future<void> restoreDuringSetup({
     required String name,
     required ConnectionSettings device,
@@ -349,6 +461,20 @@ class AppConfiguration {
         saveDevices,
   ) async {
     final prefs = await SharedPreferences.getInstance();
+    // importDevices serializes writes. Validate images and load credentials
+    // before entering that queue, including for multi-device restores.
+    var mergedIcons = 0, skipped = 0;
+    final validated = <String, Map<String, String>>{};
+    for (final panel in _panels.entries) {
+      final icons = panel.value['icons'];
+      if (icons == null) continue;
+      validated[panel.key] = await _validatedIcons([
+        for (final icon in icons.entries) {'name': icon.key, 'icon': icon.value}
+      ], skipped: (n) => skipped += n);
+    }
+    final token = validated.isEmpty
+        ? ''
+        : (await ConnectionSettingsStore.instance.load()).token;
     final previous = <String, Object?>{};
     try {
       // A legacy visibility flag must never enable cleanup on import.
@@ -371,10 +497,30 @@ class AppConfiguration {
           if (panel == null || panel.isEmpty) continue;
           final keys = _panelKeys(device.value);
           for (final section in panel.entries) {
+            if (section.key == 'icons') {
+              final icons = Map.of(validated[device.key]!);
+              if (!replaceIcons) {
+                final existing = GroupIcons.read(prefs, device.value);
+                icons.removeWhere((name, _) => existing.containsKey(name));
+              }
+              if (icons.isEmpty) continue;
+              mergedIcons += icons.length;
+              final key = keys['display']!;
+              final raw = prefs.getString(key);
+              final updated =
+                  GroupIcons.mergedSnapshot(raw, icons, token: token);
+              previous.putIfAbsent(key, () => raw);
+              await _write(prefs, key, updated);
+              continue;
+            }
             final key = keys[section.key]!;
             final merged = {..._storedMap(prefs, key), ...section.value};
             previous.putIfAbsent(key, () => prefs.get(key));
-            await _write(prefs, key, jsonEncode(merged));
+            final encoded = jsonEncode(merged);
+            if (section.key == 'display') {
+              ZashboardSettingsImportService.validateSnapshot(encoded);
+            }
+            await _write(prefs, key, encoded);
           }
         }
       });
@@ -387,6 +533,8 @@ class AppConfiguration {
       if (preferences.containsKey(Appearance.preferenceKey)) {
         await Appearance.restore(prefs);
       }
+      mergedIconCount = mergedIcons;
+      skippedIconCount = skipped;
     } catch (_) {
       for (final entry in previous.entries) {
         try {

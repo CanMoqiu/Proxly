@@ -38,9 +38,14 @@ class DashboardLayoutStore extends ChangeNotifier {
 
   Future<void> load() async {
     final revision = _revision;
+    await _pendingWrite;
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(preferenceKey);
     if (_disposed || revision != _revision) return;
+    _restore(raw);
+  }
+
+  void _restore(String? raw) {
     if (raw == null) {
       if (_hidden.isEmpty &&
           _orderedCards.isEmpty &&
@@ -132,7 +137,7 @@ class DashboardLayoutStore extends ChangeNotifier {
   }
 
   Future<void> _save() {
-    _revision++;
+    final revision = ++_revision;
     notifyListeners();
     final snapshot = jsonEncode({
       'version': 3,
@@ -143,8 +148,16 @@ class DashboardLayoutStore extends ChangeNotifier {
     // Serialize snapshots so a slower earlier write cannot undo a later drag.
     final write = _pendingWrite.then((_) async {
       final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString(preferenceKey, snapshot)) {
-        throw StateError('Dashboard layout was not saved');
+      try {
+        if (!await prefs.setString(preferenceKey, snapshot)) {
+          throw StateError('Dashboard layout was not saved');
+        }
+      } catch (_) {
+        await prefs.reload();
+        if (!_disposed && revision == _revision) {
+          _restore(prefs.getString(preferenceKey));
+        }
+        rethrow;
       }
     });
     _pendingWrite = write.catchError((Object _) {});

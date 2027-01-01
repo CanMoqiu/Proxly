@@ -2,7 +2,7 @@ name: proxly
 description: "Clash proxy monitor and control panel."
 publish_to: 'none'
 
-version: 26.15.0+44
+version: 27.1.0+45
 
 environment:
   sdk: ^3.6.2
@@ -46,6 +46,9 @@ dependency_overrides:
 flutter:
   uses-material-design: true
   fonts:
+    - family: ProxlyFlags
+      fonts:
+        - asset: assets/fonts/ProxlyFlags.ttf
     - family: ProxlyMono
       fonts:
         - asset: assets/fonts/JetBrainsMono-Regular.ttf

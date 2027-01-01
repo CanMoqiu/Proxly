@@ -62,6 +62,7 @@ class SshHostTrustService extends ChangeNotifier {
     String algorithm,
     Uint8List fingerprintBytes, {
     bool requestTrust = false,
+    bool allowPrompt = true,
     String? deviceId,
     int? expectedGeneration,
   }) async {
@@ -84,6 +85,7 @@ class SshHostTrustService extends ChangeNotifier {
       return true;
     }
 
+    if (!allowPrompt) return false;
     final promptKey = '$key|$algorithm|$fingerprint';
     final existing = _pendingPrompts[promptKey];
     if (existing != null) return existing;

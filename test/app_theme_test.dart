@@ -122,7 +122,10 @@ void main() {
       final scheme = theme.colorScheme;
       final palette = theme.extension<AppPalette>()!;
       expect(scheme.primary, Colors.blue);
-      expect(scheme.successGreen, Colors.green);
+      expect(scheme.successGreen, palette.success);
+      expect(palette.latency(399), palette.success);
+      expect(palette.latency(400), palette.warning);
+      expect(palette.latency(800), palette.error);
       expect(scheme.restartAction.fill, Colors.orange);
       expect(scheme.restartAction.text, scheme.restartAction.fill);
       expect(palette.surface, isNot(palette.inputBackground));

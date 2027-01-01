@@ -1,3 +1,4 @@
+import 'package:proxly/features/panels/group_icons.dart';
 import 'package:proxly/features/app_configuration/router_backup.dart';
 import 'dart:convert';
 
@@ -100,6 +101,154 @@ void main() {
           [1]
         ])),
         throwsFormatException);
+  });
+
+  test(
+      'router restore merges validated icons by name and keeps the current profile',
+      () async {
+    final device = await store.saveDevice(
+        name: 'Home',
+        host: 'router.local:9090',
+        token: 'current',
+        sshPassword: 'password',
+        sshPort: 22,
+        routerTool: RouterTool.nikki);
+    final prefs = await SharedPreferences.getInstance();
+    final key = ZashboardSettingsImportService.storageKeyFor(device.id);
+    const svg =
+        '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="3"/></svg>';
+    final inline =
+        'data:image/svg+xml;base64,${base64Encode(utf8.encode(svg))}';
+    await prefs.setBool('native_rules_show_now', false);
+    await prefs.setBool('native_rules_show_latency', false);
+    await prefs.setString(
+        key,
+        jsonEncode({
+          GroupIcons.key: jsonEncode([
+            {
+              'name': 'A',
+              'icon': 'https://example.org/a.png',
+              'uuid': 'private-id'
+            },
+            {'name': 'B', 'icon': inline},
+            {'name': 'C', 'icon': 'https://user:private-pass@example.org/c.png'}
+          ])
+        }));
+    final bytes = await AppConfiguration.export();
+    expect(utf8.decode(bytes), isNot(contains('private')));
+    await prefs.setBool('native_rules_show_now', true);
+    await prefs.setBool('native_rules_show_latency', true);
+    await prefs.setString(
+        key,
+        jsonEncode({
+          GroupIcons.key: jsonEncode([
+            {'name': 'A', 'icon': 'https://example.org/old', 'uuid': 'keep'},
+            {'name': 'D', 'icon': 'https://example.org/d'}
+          ])
+        }));
+    final backup = AppConfiguration.decode(bytes);
+    await expectLater(
+        backup.restoreAfterConnection(device.id, store.deviceGeneration - 1),
+        throwsStateError);
+    expect(prefs.getBool('native_rules_show_now'), isTrue);
+    expect(await backup.hasIconConflicts(firstId: device.id), isTrue);
+    final kept = backup.keepingExistingIcons();
+    await kept.restoreAfterConnection(device.id, store.deviceGeneration);
+    expect(GroupIcons.read(prefs, device.id)['A']!['icon'],
+        'https://example.org/old');
+    expect(kept.mergedIconCount, 1);
+    await backup.restoreAfterConnection(device.id, store.deviceGeneration);
+    expect(backup.mergedIconCount, 2);
+    expect(await backup.hasIconConflicts(firstId: device.id), isFalse);
+    final icons = GroupIcons.read(prefs, device.id);
+    expect(icons.keys, unorderedEquals(['A', 'B', 'D']));
+    expect(icons['A']!['uuid'], 'keep');
+    expect(icons['A']!['icon'], 'https://example.org/a.png');
+    expect(icons['B']!['icon'], inline);
+    expect(prefs.getBool('native_rules_show_now'), isFalse);
+    expect(prefs.getBool('native_rules_show_latency'), isFalse);
+    expect((await store.load()).token, 'current');
+  });
+
+  test('multi-device import isolates icon lists and rejects unsafe URLs',
+      () async {
+    final backup = AppConfiguration.decode(_backup(devices: [
+      for (final name in ['home', 'work'])
+        {
+          ..._device(name, '$name.local'),
+          'panel': {
+            'icons': {
+              'Proxy': 'https://example.org/$name.svg',
+              'Unsafe': 'https://example.org/a?token=secret',
+              'Bad': 'data:image/png;base64,broken'
+            }
+          }
+        }
+    ]));
+    await backup.apply().timeout(const Duration(seconds: 5));
+    final prefs = await SharedPreferences.getInstance();
+    final devices = await store.loadDevices();
+    expect(devices, hasLength(2));
+    for (final profile in devices) {
+      final icons = GroupIcons.read(prefs, profile.id);
+      expect(icons.keys, ['Proxy']);
+      expect(
+          icons['Proxy']!['icon'], 'https://example.org/${profile.name}.svg');
+    }
+  });
+
+  test('native restore rejects oversized merged displays and rolls back',
+      () async {
+    final profile = await store.saveDevice(
+        name: 'Home',
+        host: 'router.local:9090',
+        token: '',
+        sshPassword: '',
+        sshPort: 22,
+        routerTool: RouterTool.nikki);
+    final prefs = await SharedPreferences.getInstance();
+    final key = ZashboardSettingsImportService.storageKeyFor(profile.id);
+    final before = jsonEncode({
+      for (int i = 0; i < 1999; i++) 'config/custom$i': 'a',
+      GroupIcons.key: jsonEncode([
+        {'name': 'G', 'icon': 'https://example.org/i.png'}
+      ])
+    });
+    await prefs.setString(key, before);
+    await prefs.setString('theme_mode', 'light');
+    final backup = AppConfiguration.decode(_backup(preferences: {
+      'theme_mode': 'dark'
+    }, devices: [
+      {
+        ..._device('Home', 'router.local:9090'),
+        'panel': {
+          'display': {'config/emoji': 'true'}
+        }
+      }
+    ]));
+    await expectLater(backup.apply(), throwsFormatException);
+    expect(prefs.getString(key), before);
+    expect(prefs.getString('theme_mode'), 'light');
+    expect(GroupIcons.read(prefs, profile.id), contains('G'));
+  });
+
+  test('damaged icon list does not block exporting other device settings',
+      () async {
+    final profile = await store.saveDevice(
+        name: 'Home',
+        host: 'router.local:9090',
+        token: 'private-token',
+        sshPassword: 'private-password',
+        sshPort: 2222,
+        routerTool: RouterTool.nikki);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+        'webpanel_localstorage-${profile.id}',
+        jsonEncode(
+            {'config/icon-reflect-list': 'bad', 'config/emoji': 'true'}));
+    final backup = utf8.decode(await AppConfiguration.export());
+    expect(backup, contains('config/emoji'));
+    expect(backup, isNot(contains('icon-reflect-list')));
   });
 
   test('round trips application preferences and devices without credentials',

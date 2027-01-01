@@ -1,3 +1,5 @@
+import 'package:proxly/services/connection_settings_store.dart';
+import 'package:proxly/features/panels/group_icons.dart';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -116,5 +118,113 @@ void main() {
       await ZashboardSettingsImportService.instance.importSnapshot('[]'),
       isNull,
     );
+  });
+
+  test('merge icons by name, protect existing values and ignore bad lists',
+      () async {
+    const key = ZashboardSettingsImportService.preferenceKey;
+    Map<String, String> icon(String name, String id) =>
+        {'name': name, 'icon': 'https://example.org/$id.png'};
+    SharedPreferences.setMockInitialValues({
+      key: jsonEncode({
+        GroupIcons.key: jsonEncode([icon('A', 'old')])
+      })
+    });
+    final prefs = await SharedPreferences.getInstance();
+    Future<ZashboardSettingsImportResult?> apply(Object value,
+            {bool replace = false}) =>
+        ZashboardSettingsImportService.instance.importSnapshot(
+            jsonEncode({GroupIcons.key: value}),
+            confirmReplace: (_) async => replace);
+    for (final value in [
+      '[]',
+      'broken',
+      '{}',
+      [
+        {'name': 'B', 'icon': 'http://bad'}
+      ]
+    ]) {
+      expect((await apply(value))!.acceptedCount, 0);
+    }
+    await apply([icon('A', 'new'), icon('B', 'new')]);
+    expect(GroupIcons.read(prefs, null)['A']!['icon'], endsWith('old.png'));
+    await apply([icon('A', 'new')], replace: true);
+    expect(GroupIcons.read(prefs, null).keys, unorderedEquals(['A', 'B']));
+    expect(GroupIcons.read(prefs, null)['A']!['icon'], endsWith('new.png'));
+  });
+  test('final snapshot must fit and edits during confirmation win', () async {
+    const key = ZashboardSettingsImportService.preferenceKey;
+    final full = jsonEncode({for (int i = 0; i < 2000; i++) 'config/$i': 'x'});
+    SharedPreferences.setMockInitialValues({key: full});
+    final prefs = await SharedPreferences.getInstance();
+    final service = ZashboardSettingsImportService.instance;
+    await expectLater(service.importSnapshot('{"config/new":"added"}'),
+        throwsFormatException);
+    expect(prefs.getString(key), full);
+    String data(String v) => jsonEncode({
+          GroupIcons.key: jsonEncode([
+            {'name': 'A', 'icon': 'https://example.org/$v'}
+          ])
+        });
+    await prefs.setString(key, data('old'));
+    await expectLater(
+        service.importSnapshot(data('new'), confirmReplace: (_) async {
+          await prefs.setString(key, data('edited'));
+          return true;
+        }),
+        throwsStateError);
+    expect(prefs.getString(key), data('edited'));
+  });
+
+  test(
+      'stale panel preserves native edits and removals while saving other changes',
+      () {
+    final result = ZashboardSettingsImportService.reconcile(
+        '{"a":"old","b":"old"}',
+        '{"a":"new"}',
+        '{"a":"old","b":"old","c":"added"}');
+    expect(jsonDecode(result), {'a': 'new', 'c': 'added'});
+  });
+
+  test(
+      'rules and latency are shared per device and malformed icons are isolated',
+      () async {
+    final service = ZashboardSettingsImportService.instance;
+    SharedPreferences.setMockInitialValues({'native_rules_show_now': true});
+    final prefs = await SharedPreferences.getInstance();
+    await service.importSnapshot(
+        '{"config/display-now-node-in-rule":"false","config/low-latency":"120","config/medium-latency":"350"}',
+        deviceId: 'A');
+    final a = ZashboardSettingsImportService.display(prefs, 'A');
+    expect(a[ZashboardSettingsImportService.showNow], 'false');
+    expect(a[ZashboardSettingsImportService.low], '120');
+    expect(a[ZashboardSettingsImportService.medium], '350');
+    expect(
+        ZashboardSettingsImportService.display(
+            prefs, 'B')[ZashboardSettingsImportService.showNow],
+        'true');
+    expect(
+        await service.sanitizeSnapshot(
+            '{"config/icon-reflect-list":"bad","config/emoji":"true"}'),
+        '{"config/emoji":"true"}');
+  });
+
+  test('simultaneous rule edits merge inside the write queue', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final generation = ConnectionSettingsStore.instance.deviceGeneration;
+    const keys = [
+      ZashboardSettingsImportService.showNow,
+      ZashboardSettingsImportService.showDelay
+    ];
+    await Future.wait([
+      for (final key in keys)
+        ZashboardSettingsImportService.saveRule(
+            prefs, 'A', generation, key, false)
+    ]);
+    final settings = ZashboardSettingsImportService.display(prefs, 'A');
+    for (final key in keys) {
+      expect(settings[key], 'false');
+    }
   });
 }
