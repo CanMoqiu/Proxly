@@ -133,6 +133,14 @@ const _english = <String, String>{
   '定位当前节点': 'Locate selected proxy',
   '代理组图标': 'Proxy group icons',
   '导入 Zashboard 配置': 'Import Zashboard settings',
+  '替换': 'Replace',
+  '替换同名组图标？': 'Replace matching group icons?',
+  '其他代理组的图标会保留。': 'Icons for other groups will be kept.',
+  '保留原图标': 'Keep existing icons',
+  '已导入 {count} 项设置': 'Imported {count} settings',
+  '已合并 {count} 个图标': 'Merged {count} icons',
+  '已跳过 {count} 项设置': 'Skipped {count} settings',
+  '保留或跳过 {count} 个图标': 'Kept or skipped {count} icons',
   '导入组图标': 'Import group icons',
   '配置中没有可导入的组图标。': 'The settings contain no supported group icons.',
   '可导入 {count} 个组图标。同名组的图标会被替换，其他设置保持不变。':
@@ -167,13 +175,12 @@ const _english = <String, String>{
   '从软路由导入失败': 'Could not import the router backup',
   '从软路由恢复': 'Restore from router',
   '备份': 'Back up',
-  '发现 Proxly 备份。恢复应用偏好和其他设备？本次填写的连接信息会保留。':
-      'Proxly backup found. Restore preferences and other devices? Your current connection details will be kept.',
-  '无法读取软路由备份，已跳过恢复': 'Could not read the router backup. Restoration skipped.',
+  '发现 Proxly 备份。恢复应用偏好、代理组图标和其他设备？本次填写的连接信息会保留。':
+      'Proxly backup found. Restore preferences, proxy group icons and other devices? Your current connection details will be kept.',
   '请先在控制器设置中填写 SSH 密码': 'Enter the SSH password in Controller settings first',
   '已备份到软路由': 'Backed up to router',
-  '将覆盖该路由上的 Proxly 备份。包含应用偏好和所有真实设备的基本信息，不含密钥和密码。':
-      'This replaces the Proxly backup on this router. It includes app preferences and basic details for all non-demo devices. Keys and passwords are excluded.',
+  '将覆盖该路由上的 Proxly 备份。包含应用偏好、代理组图标和所有真实设备的基本信息，不含密钥和密码。':
+      'This replaces the Proxly backup on this router. It includes app preferences, proxy group icons and basic details for all non-demo devices. Keys and passwords are excluded.',
   '搜索节点组': 'Search node groups',
   '搜索订阅组': 'Search subscription groups',
   '暂无订阅': 'No subscriptions',
@@ -675,6 +682,9 @@ const _english = <String, String>{
   '读取规则失败': 'Could not load rules',
   '读取规则提供者失败': 'Could not load rule providers',
   '刷新规则': 'Refresh rules',
+  '更新规则提供者': 'Update rule provider',
+  '规则提供者更新失败': 'Failed to update rule provider',
+  '规则提供者已更新': 'Rule provider updated',
   '规则数量': 'Rule count',
   '更新时间': 'Last updated',
   '规则': 'Rule',
@@ -765,6 +775,20 @@ const _english = <String, String>{
   '改为升序': 'Sort ascending',
   '改为降序': 'Sort descending',
   '全部来源': 'All sources',
+  '当前来源暂无连接': 'No connections from this source',
+  '暂无活动连接': 'No active connections',
+  '暂无已关闭的连接': 'No closed connections',
+  '暂无连接': 'No connections',
+  '清除筛选': 'Clear filters',
+  '没有匹配的订阅': 'No matching subscriptions',
+  '没有匹配的代理组': 'No matching proxy groups',
+  '将断开全部 {count} 条活动连接，包括筛选范围以外的连接。':
+      'Disconnect all {count} active connections, including those outside the filter?',
+  '配置超过容量限制，未应用更改':
+      'Configuration exceeds the size limit. No changes were applied.',
+  '备份包含 {count} 个图标，其他代理组会保留。':
+      'The backup contains {count} icons. Other groups will be kept.',
+  '测速已停止，完成 {done}/{total}': 'Test stopped after {done}/{total}',
   '没有匹配的连接': 'No matching connections',
   '显示完整代理链': 'Show full proxy chain',
   '活跃': 'Active',

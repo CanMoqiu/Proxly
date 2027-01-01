@@ -199,10 +199,14 @@ class ConnectionSettingsStore extends ChangeNotifier {
 
   Future<void> importDevices(
     List<ImportedDevice> devices, {
+    int? expectedGeneration,
     Future<void> Function(Map<String, String> ids)? stagePreferences,
     ({String name, ConnectionSettings settings})? initialDevice,
   }) =>
       _serializeControllerWrite(() async {
+        if (expectedGeneration != null) {
+          requireDeviceGeneration(expectedGeneration);
+        }
         if (devices.isEmpty && initialDevice == null) return;
         final prefs = await SharedPreferences.getInstance();
         final catalog = await _initializeProfiles(prefs);

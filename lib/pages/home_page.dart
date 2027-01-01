@@ -21,6 +21,7 @@ import '../widgets/dashboard/home_app_bar.dart';
 import 'proxy_page.dart';
 
 class HomePage extends StatefulWidget {
+  final VoidCallback? onPassWallConnected;
   final bool showConsoleButton;
   final bool active;
   final bool autoLoad;
@@ -29,6 +30,7 @@ class HomePage extends StatefulWidget {
   final RouterDetectionSession? detectionSession;
   const HomePage(
       {super.key,
+      this.onPassWallConnected,
       this.showConsoleButton = false,
       this.active = true,
       this.autoLoad = true,
@@ -246,6 +248,7 @@ class _HomePageState extends State<HomePage>
           onConsolePressed: _openConsole,
         ),
         body: PassWallPanel(
+          onConnected: widget.onPassWallConnected,
           active: active && _foreground,
           generation: ConnectionSettingsStore.instance.deviceGeneration,
         ),

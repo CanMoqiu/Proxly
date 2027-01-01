@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:re_editor/re_editor.dart';
 import 'package:re_highlight/languages/yaml.dart';
 import 'package:re_highlight/styles/atom-one-dark.dart';
+import 'package:re_highlight/styles/atom-one-light.dart';
 
 import '../l10n/app_locale.dart';
 import '../services/app_platform.dart';
@@ -599,6 +600,7 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
   @override
   Widget build(BuildContext context) {
     AppLocaleScope.watch(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final systemBottomInset = MediaQuery.paddingOf(context).bottom;
     final editorBottomInset =
@@ -616,23 +618,23 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
         if (!didPop) _handleExit();
       },
       child: Scaffold(
-        backgroundColor: _YamlEditorSurface._editorBg,
+        backgroundColor: AppPalette.of(context).surface,
         resizeToAvoidBottomInset: false,
         appBar: AppBar(
-          backgroundColor: _YamlEditorSurface._titleBg,
-          foregroundColor: _YamlEditorSurface._text,
-          systemOverlayStyle: const SystemUiOverlayStyle(
-            statusBarColor: _YamlEditorSurface._titleBg,
-            statusBarIconBrightness: Brightness.light,
-            statusBarBrightness: Brightness.dark,
+          backgroundColor: AppPalette.of(context).pageBackground,
+          foregroundColor: AppPalette.of(context).textPrimary,
+          systemOverlayStyle: SystemUiOverlayStyle(
+            statusBarColor: AppPalette.of(context).pageBackground,
+            statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+            statusBarBrightness: Theme.of(context).brightness,
           ),
           elevation: 0,
           scrolledUnderElevation: 0,
           leading: AppIconButton(
             tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-            icon: const Icon(
+            icon: Icon(
               Icons.arrow_back_rounded,
-              color: _YamlEditorSurface._text,
+              color: AppPalette.of(context).textPrimary,
             ),
             onPressed: _handleExit,
           ),
@@ -645,12 +647,12 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
                   child: Text(_file?.name ?? tr('选择 YAML 配置'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
-                          color: _YamlEditorSurface._text))),
-              const Icon(Icons.expand_more_rounded,
-                  size: 18, color: _YamlEditorSurface._text),
+                          color: AppPalette.of(context).textPrimary))),
+              Icon(Icons.expand_more_rounded,
+                  size: 18, color: AppPalette.of(context).textPrimary),
             ]),
           ),
           centerTitle: true,
@@ -681,7 +683,7 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
           ),
         ),
         body: ColoredBox(
-          color: _YamlEditorSurface._sideBg,
+          color: AppPalette.of(context).inputBackground,
           child: AnimatedPadding(
             key: const ValueKey('yaml_editor_keyboard_inset'),
             duration: const Duration(milliseconds: 180),
@@ -693,7 +695,7 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
                 if (_file == null && !_loading)
                   _InfoBanner(
                       message: '选择 YAML 或上传新配置开始编辑',
-                      color: AppPalette.dark.textSecondary,
+                      color: AppPalette.of(context).textSecondary,
                       actionLabel: '上传',
                       onAction: _managing ? null : _uploadFile,
                       compact: true),
@@ -708,7 +710,7 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
                         !_error!.contains(tr(_sftpIssue!.message))))
                   _InfoBanner(
                     message: _error!,
-                    color: AppPalette.dark.error,
+                    color: AppPalette.of(context).error,
                     actionLabel:
                         !_fileLoaded && !_loading && !_managing ? '重试' : null,
                     onAction: !_fileLoaded && !_loading && !_managing
@@ -719,7 +721,7 @@ class _ClashConfigEditorPageState extends State<ClashConfigEditorPage>
                 if (_message != null)
                   _InfoBanner(
                     message: _message!,
-                    color: AppPalette.dark.success,
+                    color: AppPalette.of(context).success,
                     compact: true,
                   ),
                 Expanded(
@@ -771,11 +773,11 @@ class YamlEditorHeaderInfo extends StatelessWidget {
       key: const ValueKey('yaml_editor_header_info'),
       height: 31,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: const BoxDecoration(
-        color: _YamlEditorSurface._titleBg,
+      decoration: BoxDecoration(
+        color: AppPalette.of(context).pageBackground,
         border: Border(
-          top: BorderSide(color: _YamlEditorSurface._border, width: 0.5),
-          bottom: BorderSide(color: _YamlEditorSurface._border, width: 1),
+          top: BorderSide(color: AppPalette.of(context).border, width: 0.5),
+          bottom: BorderSide(color: AppPalette.of(context).border, width: 1),
         ),
       ),
       child: Row(
@@ -784,9 +786,9 @@ class YamlEditorHeaderInfo extends StatelessWidget {
             child: AdaptiveSingleLineText(
               tr('总行数：$lineCount'),
               alignment: Alignment.centerLeft,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11,
-                color: _YamlEditorSurface._muted,
+                color: AppPalette.of(context).textSecondary,
               ),
             ),
           ),
@@ -794,9 +796,9 @@ class YamlEditorHeaderInfo extends StatelessWidget {
             child: AdaptiveSingleLineText(
               tr('行 $cursorLine，列 $cursorColumn'),
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11,
-                color: _YamlEditorSurface._text,
+                color: AppPalette.of(context).textPrimary,
               ),
             ),
           ),
@@ -805,9 +807,9 @@ class YamlEditorHeaderInfo extends StatelessWidget {
               tr('编码：UTF-8'),
               textAlign: TextAlign.right,
               alignment: Alignment.centerRight,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11,
-                color: _YamlEditorSurface._muted,
+                color: AppPalette.of(context).textSecondary,
               ),
             ),
           ),
@@ -846,25 +848,27 @@ class YamlEditorSaveButton extends StatelessWidget {
           icon: AnimatedSwitcher(
             duration: const Duration(milliseconds: 160),
             child: saving
-                ? const SizedBox(
-                    key: ValueKey('yaml_editor_saving'),
+                ? SizedBox(
+                    key: const ValueKey('yaml_editor_saving'),
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: Colors.white,
+                      color: Theme.of(context).colorScheme.primary,
                     ),
                   )
                 : saved
-                    ? const Icon(
+                    ? Icon(
                         Icons.check_rounded,
-                        key: ValueKey('yaml_editor_saved'),
-                        color: Colors.white,
+                        key: const ValueKey('yaml_editor_saved'),
+                        color: AppPalette.of(context).success,
                       )
                     : Icon(
                         Icons.save_rounded,
                         key: const ValueKey('yaml_editor_save_icon'),
-                        color: dirty ? Colors.white : _YamlEditorSurface._muted,
+                        color: canSave
+                            ? AppPalette.of(context).textPrimary
+                            : AppPalette.of(context).textDisabled,
                       ),
           ),
           onPressed: canSave ? onSave : null,
@@ -892,17 +896,6 @@ class _YamlEditorSurface extends StatefulWidget {
     required this.enabled,
     required this.cursorLine,
   });
-
-  static const _editorBg = Color(0xFF1E1E1E);
-  static const _titleBg = Color(0xFF151515);
-  static const _sideBg = Color(0xFF252526);
-  static const _border = Color(0xFF3C3C3C);
-  static const _text = Color(0xFFD4D4D4);
-  static const _muted = Color(0xFF858585);
-  static const _blue = Color(0xFF007ACC);
-  static const _green = Color(0xFF6A9955);
-  static const _selection = Color(0xFF264F78);
-  static const _lineHighlight = Color(0xFF2A2D2E);
 
   @override
   State<_YamlEditorSurface> createState() => _YamlEditorSurfaceState();
@@ -978,12 +971,10 @@ class _YamlEditorSurfaceState extends State<_YamlEditorSurface> {
     _scheduleExtentUpdate();
     return ColoredBox(
       key: const ValueKey('yaml_editor_fullscreen_surface'),
-      color: _YamlEditorSurface._editorBg,
+      color: AppPalette.of(context).surface,
       child: widget.loading
           ? const Center(
-              child: CircularProgressIndicator(
-                color: _YamlEditorSurface._blue,
-              ),
+              child: CircularProgressIndicator(),
             )
           : Stack(
               clipBehavior: Clip.hardEdge,
@@ -1012,18 +1003,23 @@ class _YamlEditorSurfaceState extends State<_YamlEditorSurface> {
                       fontSize: 13,
                       fontHeight: 1.46,
                       fontFamily: 'ProxlyMono',
-                      textColor: _YamlEditorSurface._text,
-                      hintTextColor: _YamlEditorSurface._green,
-                      backgroundColor: _YamlEditorSurface._editorBg,
-                      selectionColor: _YamlEditorSurface._selection,
-                      cursorColor: Color(0xFFAEAFAD),
-                      cursorLineColor: _YamlEditorSurface._lineHighlight,
+                      textColor: AppPalette.of(context).textPrimary,
+                      hintTextColor: AppPalette.of(context).textSecondary,
+                      backgroundColor: AppPalette.of(context).surface,
+                      selectionColor: Theme.of(context)
+                          .colorScheme
+                          .primary
+                          .withValues(alpha: .28),
+                      cursorColor: AppPalette.of(context).textPrimary,
+                      cursorLineColor: AppPalette.of(context).inputBackground,
                       codeTheme: CodeHighlightTheme(
                         languages: {
                           'yaml': CodeHighlightThemeMode(mode: langYaml),
                           'yml': CodeHighlightThemeMode(mode: langYaml),
                         },
-                        theme: atomOneDarkTheme,
+                        theme: Theme.of(context).brightness == Brightness.dark
+                            ? atomOneDarkTheme
+                            : atomOneLightTheme,
                       ),
                     ),
                   ),

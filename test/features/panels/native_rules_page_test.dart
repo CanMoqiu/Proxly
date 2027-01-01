@@ -118,6 +118,105 @@ void main() {
     expect(find.text('No matching rule providers'), findsOneWidget);
   });
 
+  testWidgets('policy flags appear once without proxy metadata',
+      (tester) async {
+    var reads = 0;
+    final api = controller(MockClient((request) async {
+      if (request.url.path != '/rules') return http.Response('', 404);
+      reads++;
+      return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'rules': [
+              {'type': 'DOMAIN', 'proxy': 'route(🇨🇳 中国大陆)'},
+              {'type': 'MATCH', 'proxy': '🇹🇼 台湾'}
+            ]
+          })),
+          200);
+    }));
+    await tester.pumpWidget(MaterialApp(home: NativeRulesPage(service: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('🇨🇳'), findsOneWidget);
+    final flag = tester.widget<Text>(find.text('🇹🇼'));
+    expect(flag.style?.fontFamily, 'ProxlyFlags');
+    expect(find.text('台湾', findRichText: true), findsOneWidget);
+    expect(find.text('中国大陆', findRichText: true), findsOneWidget);
+    expect(find.text('🇨🇳 中国大陆', findRichText: true), findsNothing);
+    expect(find.byTooltip('Refresh rules'), findsNothing);
+    expect(reads, 1);
+  });
+
+  testWidgets(
+      'only provider cards have sync controls, independent of the title row',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final writes = <String>[];
+    var reads = 0;
+    final api = controller(MockClient((request) async {
+      if (request.method == 'PUT') {
+        writes.add(request.url.path);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        return http.Response(
+            '', request.url.path.endsWith('Other') ? 500 : 204);
+      }
+      if (request.url.path == '/rules') {
+        reads++;
+        return http.Response(
+            '{"rules":[{"type":"RuleSet","payload":"A/B","proxy":"DIRECT"}]}',
+            200);
+      }
+      if (request.url.path == '/providers/rules') {
+        return http.Response(
+            jsonEncode({
+              'providers': {
+                'A/B': {'vehicleType': 'HTTP', 'ruleCount': 42 + writes.length},
+                'Other': {'vehicleType': 'HTTP'},
+                'Local': {'vehicleType': 'Inline'}
+              }
+            }),
+            200);
+      }
+      return http.Response('', 404);
+    }));
+    await tester.pumpWidget(MaterialApp(home: NativeRulesPage(service: api)));
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+    final single = find.byTooltip('Update rule provider · A/B');
+    expect(single, findsNothing);
+    expect(find.byIcon(Icons.sync_rounded), findsNothing);
+    expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+    await tester.tap(find.text('Rule providers').first);
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.sync_rounded), findsNWidgets(2));
+    expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+    expect(find.byTooltip('Update rule provider · Local'), findsNothing);
+    final title = find.text('A/B');
+    final count = find.textContaining('42');
+    expect(tester.getTopLeft(count).dx - tester.getTopRight(title).dx,
+        closeTo(8, .1));
+    double gap(Finder name, String vehicle) =>
+        tester.getTopLeft(find.text(vehicle).first).dy -
+        tester.getBottomLeft(name).dy;
+    expect(gap(title, 'HTTP'), closeTo(gap(find.text('Local'), 'Inline'), .1));
+    expect(tester.getCenter(single).dy,
+        greaterThan(tester.getBottomLeft(title).dy));
+    await tester.tap(single);
+    await tester.pump();
+    await tester.tap(single);
+    await tester.pumpAndSettle();
+    expect(writes, ['/providers/rules/A%2FB']);
+    expect(find.textContaining('43'), findsOneWidget);
+    await tester.tap(find.byTooltip('Update rule provider · Other'));
+    await tester.pumpAndSettle();
+    expect(writes, ['/providers/rules/A%2FB', '/providers/rules/Other']);
+    expect(reads, 3);
+    expect(
+        find.textContaining('Failed to update rule provider'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('a controller without provider support still shows rules',
       (tester) async {
     final api = controller(MockClient((request) async {

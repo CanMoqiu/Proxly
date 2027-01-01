@@ -16,6 +16,45 @@ import 'router_backup.dart';
 import 'app_configuration.dart';
 
 class AppConfigurationActions extends StatefulWidget {
+  static Future<AppConfiguration?> resolveIcons(
+      BuildContext context, AppConfiguration configuration,
+      {int? generation, String? firstId}) async {
+    if (await configuration.hasIconConflicts(firstId: firstId)) {
+      if (!context.mounted) return null;
+      final replace = await AppPopup.dialog<bool>(
+          context: context,
+          builder: (ctx) => AppDialog(
+                  title: Text(tr('替换同名组图标？')),
+                  content: Text(tr('备份包含 {count} 个图标，其他代理组会保留。').replaceAll(
+                      '{count}', configuration.iconCount.toString())),
+                  actions: [
+                    AppActionButton(
+                        variant: AppButtonVariant.text,
+                        onPressed: () => AppPopup.close(ctx, false),
+                        child: Text(tr('保留原图标'))),
+                    AppActionButton(
+                        onPressed: () => AppPopup.close(ctx, true),
+                        child: Text(tr('替换'))),
+                  ]));
+      if (!context.mounted || replace == null) return null;
+      if (generation != null) {
+        ConnectionSettingsStore.instance.requireDeviceGeneration(generation);
+      }
+      if (!replace) configuration = configuration.keepingExistingIcons();
+    }
+    return configuration;
+  }
+
+  static String importSummary(AppConfiguration config) => [
+        tr('应用配置已导入'),
+        if (config.mergedIconCount > 0)
+          tr('已合并 {count} 个图标')
+              .replaceAll('{count}', config.mergedIconCount.toString()),
+        if (config.skippedIconCount > 0)
+          tr('已跳过 {count} 个无效图标。')
+              .replaceAll('{count}', config.skippedIconCount.toString()),
+      ].join(' · ');
+
   const AppConfigurationActions({super.key, required this.onImport})
       : forSetup = false,
         onBusyChanged = null;
@@ -55,11 +94,13 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
         AppFeedback.showSnackBar(context, tr('请先在控制器设置中填写 SSH 密码'),
             tone: AppFeedbackTone.warning);
       }
-    } on FormatException {
+    } on FormatException catch (error) {
       if (mounted) {
         AppFeedback.showSnackBar(
           context,
-          tr('无法读取此 Proxly 配置文件'),
+          tr(error.message.contains('超过')
+              ? '配置超过容量限制，未应用更改'
+              : '无法读取此 Proxly 配置文件'),
           tone: AppFeedbackTone.error,
         );
       }
@@ -76,6 +117,12 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
     }
   }
 
+  String _summary(String message, int skipped) => [
+        tr(message),
+        if (skipped > 0)
+          tr('已跳过 {count} 个无效图标。').replaceAll('{count}', '$skipped')
+      ].join(' · ');
+
   Future<void> _upload() => _run(_ConfigurationAction.upload, () async {
         final store = ConnectionSettingsStore.instance;
         final generation = store.deviceGeneration;
@@ -85,7 +132,7 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
           builder: (context) => AppDialog(
             title: Text(tr('上传到软路由')),
             content: Text(
-                '${device.name} · ${device.host}\n${RouterBackup.path}\n\n${tr("将覆盖该路由上的 Proxly 备份。包含应用偏好和所有真实设备的基本信息，不含密钥和密码。")}'),
+                '${device.name} · ${device.host}\n${RouterBackup.path}\n\n${tr("将覆盖该路由上的 Proxly 备份。包含应用偏好、代理组图标和所有真实设备的基本信息，不含密钥和密码。")}'),
             actions: [
               AppActionButton(
                   variant: AppButtonVariant.text,
@@ -99,17 +146,23 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
         );
         if (!mounted || confirmed != true) return;
         store.requireDeviceGeneration(generation);
-        final bytes = await AppConfiguration.export();
+        var skipped = 0;
+        final bytes =
+            await AppConfiguration.export(onSkippedIcons: (n) => skipped += n);
         if (!mounted) return;
         await RouterBackup.upload(generation, bytes);
         if (mounted) {
-          AppFeedback.showSnackBar(context, tr('已备份到软路由'),
-              tone: AppFeedbackTone.success);
+          AppFeedback.showSnackBar(context, _summary('已备份到软路由', skipped),
+              tone: skipped > 0
+                  ? AppFeedbackTone.warning
+                  : AppFeedbackTone.success);
         }
       }, '上传到软路由失败');
 
   Future<void> _export() => _run(_ConfigurationAction.save, () async {
-        final bytes = await AppConfiguration.export();
+        var skipped = 0;
+        final bytes =
+            await AppConfiguration.export(onSkippedIcons: (n) => skipped += n);
         if (!mounted) return;
         final saved = await AppFileExport.save(
           dialogTitle: tr('导出应用配置'),
@@ -118,8 +171,10 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
           bytes: bytes,
         );
         if (!mounted || !saved) return;
-        AppFeedback.showSnackBar(context, tr('应用配置已导出'),
-            tone: AppFeedbackTone.success);
+        AppFeedback.showSnackBar(context, _summary('应用配置已导出', skipped),
+            tone: skipped > 0
+                ? AppFeedbackTone.warning
+                : AppFeedbackTone.success);
       }, '导出应用配置失败');
 
   Future<void> _import() => _run(_ConfigurationAction.load, () async {
@@ -175,12 +230,21 @@ class _AppConfigurationActionsState extends State<AppConfigurationActions> {
     if (generation != null) {
       ConnectionSettingsStore.instance.requireDeviceGeneration(generation);
     }
+    final chosen = await AppConfigurationActions.resolveIcons(
+        context, configuration,
+        generation: generation);
+    if (!mounted || chosen == null) return;
+    configuration = chosen;
     await widget.onImport(configuration);
     if (!mounted) return;
     AppFeedback.showSnackBar(
       context,
-      tr(widget.forSetup ? '配置已载入，完成设置后保存' : '应用配置已导入'),
-      tone: AppFeedbackTone.success,
+      widget.forSetup
+          ? tr('配置已载入，完成设置后保存')
+          : AppConfigurationActions.importSummary(configuration),
+      tone: configuration.skippedIconCount > 0
+          ? AppFeedbackTone.warning
+          : AppFeedbackTone.success,
     );
   }
 

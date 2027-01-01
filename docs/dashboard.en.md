@@ -54,9 +54,11 @@ Use **Clear Fake IP cache** under **Runtime actions** if stale mappings affect d
 | --- | --- |
 | Local backup | Under **Settings → Advanced options → Configuration**, select **Export app configuration** to save `Proxly-Configuration.json`. Select **Import app configuration** to open a local backup |
 | Router backup | Select a real device and enter its SSH password. Confirm **Upload to router** to replace the single backup at `/etc/proxly/configuration.json` on that router. Select **Import from router** to read and confirm restoration |
-| First-time setup | Import a local file under **Preferences** and enter credentials for the first device. If you skip local import, **Finish setup** checks for a backup using the supplied SSH credentials and asks before restoring |
+| First-time setup | Import a local file under **Preferences** and enter credentials for the first device. If you skip local import and enter an SSH password, Home opens first. Once connected, Proxly checks once over trusted SSH. Only a valid backup prompts you to restore. Current connection details are kept |
 
-Both destinations include appearance, language, Home layout, runtime preferences, update channel and skipped versions, panel choice, real device names, addresses, ports and backends, plus per-device phone and tablet connection layouts and selected Zashboard display settings. Import applies preferences and adds missing devices while preserving existing credentials. During setup, you can adjust imported appearance and panel choices before finishing. Only import trusted backups.
+Both destinations include appearance, language, Home layout, runtime preferences, update channel and skipped versions, panel choice, native rule visibility settings for current nodes and latency, real device names, addresses, ports and backends, plus per-device phone and tablet connection layouts and selected Zashboard display settings. Import applies preferences and adds missing devices while preserving existing credentials. During setup, you can adjust imported appearance and panel choices before finishing. Only import trusted backups.
+
+Each device stores proxy group icons by group name. Local images are embedded and remote icons retain their HTTPS addresses. Restore replaces matching icons and keeps the others. Older backups leave icons untouched. Invalid images and links containing login details or sensitive parameters are skipped. The backup limit is 5 MiB.
 
 Backups exclude controller secrets, SSH passwords, host trust records, demo packages, caches, browsing history and raw web storage. Enter credentials and verify fingerprints for new devices. Use [Zashboard’s import controls](bundled-zashboard.en.md#importing-settings) for other panel settings.
 

@@ -60,6 +60,34 @@ class _NativeConnectionsState extends State<NativeConnections> {
   ClashDataHub get hub => widget.hub ?? ClashDataHub.instance;
 
   Map<String, String>? _layout;
+  List<List<String>> _lines = const [];
+  final _searchIndex = Expando<String>();
+  String _searchable(ConnectionEntry c) => _searchIndex[c] ??= [
+        c.host,
+        _sourceLabel(c),
+        c.type,
+        c.network,
+        c.destinationIp,
+        c.destinationPort,
+        c.sourcePort,
+        c.rule,
+        c.chain,
+        c.process,
+        c.geoip,
+        c.inboundUser,
+        c.sniffHost,
+        c.remoteDestination,
+        c.inboundName,
+        c.dnsMode,
+        _endpoint(c.destinationIp, c.destinationPort),
+        _endpoint(c.sourceIp, c.sourcePort)
+      ].join('\n').toLowerCase();
+  Set<String> _sourceSet = {};
+  List<String> _sources = const [];
+  Object? _viewKey;
+  List<_Row> _visible = const [];
+  int _dataVersion = 0;
+
   bool? _tablet;
   int _layoutRequest = 0;
   Map<String, Map<String, dynamic>> _groupOverrides = const {};
@@ -91,6 +119,12 @@ class _NativeConnectionsState extends State<NativeConnections> {
     if (!mounted || id != store.activeDevice?.id || request != _layoutRequest) {
       return;
     }
+    final raw = layout['config/connection-card-lines'];
+    _lines = raw == null
+        ? const []
+        : (jsonDecode(raw) as List)
+            .map((line) => (line as List).cast<String>())
+            .toList();
     setState(() => _layout = layout);
     unawaited(_loadGroupIcons(id, request));
   }
@@ -144,6 +178,7 @@ class _NativeConnectionsState extends State<NativeConnections> {
     if (_deviceGeneration != generation) {
       _deviceGeneration = generation;
       _closed.clear();
+      _dataVersion++;
       rows = [];
       _source = null;
       last = null;
@@ -182,6 +217,7 @@ class _NativeConnectionsState extends State<NativeConnections> {
             up: speed(c.upload, previous[c.id]?.upload, c.apiUpSpeed)
           )
       ];
+      _dataVersion++;
       failed = false;
     } catch (_) {
       failed = true;
@@ -216,6 +252,7 @@ class _NativeConnectionsState extends State<NativeConnections> {
       for (final row in rows.where((r) => r.entry.id == entry.id)) {
         _rememberClosed(row);
       }
+      _dataVersion++;
       rows.removeWhere((row) => row.entry.id == entry.id);
       await _refresh();
     } catch (_) {
@@ -236,14 +273,15 @@ class _NativeConnectionsState extends State<NativeConnections> {
   }
 
   Future<void> _disconnectAll() async {
-    if (closing || rows.isEmpty) return;
+    if (closing || rows.isEmpty || _scope == _Scope.closed) return;
     final store = ConnectionSettingsStore.instance;
     final generation = store.deviceGeneration;
     final confirm = await AppPopup.dialog<bool>(
       context: context,
       builder: (context) => AppDialog(
         title: Text(tr('断开全部连接')),
-        content: Text(tr('确定断开所有活动连接？')),
+        content: Text(tr('将断开全部 {count} 条活动连接，包括筛选范围以外的连接。')
+            .replaceAll('{count}', rows.length.toString())),
         actions: [
           AppActionButton(
               variant: AppButtonVariant.text,
@@ -270,6 +308,7 @@ class _NativeConnectionsState extends State<NativeConnections> {
         _rememberClosed(row);
       }
       hub.removeConnections(rows.map((row) => row.entry.id).toSet());
+      _dataVersion++;
       rows = [];
     } catch (_) {
       if (mounted) {
@@ -327,6 +366,7 @@ class _NativeConnectionsState extends State<NativeConnections> {
       ('传输协议', _connectionType(c)),
       ('嗅探域名', c.sniffHost),
       ('远端地址', c.remoteDestination),
+      ('GeoIP', c.geoip),
       ('进程', c.process),
       ('入站名称', c.inboundName),
       ('代理链路', _chain(c)),
@@ -430,6 +470,7 @@ class _NativeConnectionsState extends State<NativeConnections> {
       'sniffHost' => c.sniffHost,
       'destination' => _endpoint(c.destinationIp, c.destinationPort),
       'destinationType' => c.dnsMode,
+      'geoip' => c.geoip.isEmpty ? '—' : c.geoip,
       'remoteAddress' => c.remoteDestination,
       _ => '',
     };
@@ -596,10 +637,7 @@ class _NativeConnectionsState extends State<NativeConnections> {
 
   static String _scopeLabel(_Scope scope) => switch (scope) {
         _Scope.active => tr('活跃'),
-        _Scope.closed =>
-          AppLocaleController.instance.language == AppLanguage.english
-              ? tr('已关闭')
-              : '关闭',
+        _Scope.closed => tr('已关闭'),
         _Scope.all => tr('全部'),
       };
 
@@ -720,36 +758,45 @@ class _NativeConnectionsState extends State<NativeConnections> {
     }
   }
 
-  int _compare(_Row a, _Row b) {
-    int text(String left, String right) =>
-        left.toLowerCase().compareTo(right.toLowerCase());
-
-    final result = switch (_order) {
-      _Order.host => text(_host(a.entry), _host(b.entry)),
-      _Order.type => text(_connectionType(a.entry), _connectionType(b.entry)),
-      _Order.rule => text(a.entry.rule, b.entry.rule),
-      _Order.chains => text(_chain(a.entry), _chain(b.entry)),
-      _Order.time => a.entry.startTime.compareTo(b.entry.startTime),
-      _Order.downSpeed => a.down.compareTo(b.down),
-      _Order.upSpeed => a.up.compareTo(b.up),
-      _Order.download => a.entry.download.compareTo(b.entry.download),
-      _Order.upload => a.entry.upload.compareTo(b.entry.upload),
-      _Order.source => text(_sourceLabel(a.entry), _sourceLabel(b.entry)),
-      _Order.inboundUser => text(a.entry.inboundUser, b.entry.inboundUser),
-    };
-    return result != 0
-        ? (_descending ? -result : result)
-        : a.entry.id.compareTo(b.entry.id);
+  // Derive text once per row, not once for each comparison.
+  void _sort(List<_Row> visible) {
+    final keys = <ConnectionEntry, String>{};
+    String key(ConnectionEntry c) => keys[c] ??= (switch (_order) {
+          _Order.host => _host(c),
+          _Order.type => _connectionType(c),
+          _Order.rule => c.rule,
+          _Order.chains => _chain(c),
+          _Order.source => _sourceLabel(c),
+          _Order.inboundUser => c.inboundUser,
+          _ => '',
+        })
+            .toLowerCase();
+    visible.sort((a, b) {
+      final result = switch (_order) {
+        _Order.time => a.entry.startTime.compareTo(b.entry.startTime),
+        _Order.downSpeed => a.down.compareTo(b.down),
+        _Order.upSpeed => a.up.compareTo(b.up),
+        _Order.download => a.entry.download.compareTo(b.entry.download),
+        _Order.upload => a.entry.upload.compareTo(b.entry.upload),
+        _ => key(a.entry).compareTo(key(b.entry)),
+      };
+      return result != 0
+          ? (_descending ? -result : result)
+          : a.entry.id.compareTo(b.entry.id);
+    });
   }
 
-  Widget _controls(
-      List<_Row> visible, List<String> sources, BoxConstraints constraints) {
+  Widget _controls(List<_Row> visible, List<String> sources) {
     final fullChain = _layout?['config/show-full-proxy-chain'] != 'false';
     final count = _scope == _Scope.all
         ? '${visible.where((row) => !_closed.containsKey(row.entry.id)).length}/${visible.length}'
         : '${visible.length}';
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final compact =
+        keyboard > 0 && MediaQuery.sizeOf(context).height - keyboard < 340;
+    if (compact) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 3),
       child: Column(
         children: [
           Row(
@@ -792,17 +839,12 @@ class _NativeConnectionsState extends State<NativeConnections> {
           const SizedBox(height: 6),
           Row(
             children: [
-              Expanded(child: _searchField()),
-              const SizedBox(width: 6),
-              SizedBox(
-                width: (constraints.maxWidth -
-                        3 * AppControlLayout.touchTarget -
-                        94)
-                    .clamp(64.0, 138.0),
+              Expanded(
                 child: AppSelect<String>(
                   value: _source ?? '',
                   options: {
                     '': tr('全部来源'),
+                    if (_source != null) _source!: _source!,
                     for (final source in sources) source: source
                   },
                   placeholder: _source ?? tr('全部来源'),
@@ -814,6 +856,7 @@ class _NativeConnectionsState extends State<NativeConnections> {
                       setState(() => _source = source.isEmpty ? null : source),
                 ),
               ),
+              const SizedBox(width: 8),
               for (final button in [
                 AppIconButton(
                   tooltip: tr(fullChain ? '显示简短代理链' : '显示完整代理链'),
@@ -835,7 +878,9 @@ class _NativeConnectionsState extends State<NativeConnections> {
                 AppIconButton(
                   tooltip: tr('断开全部连接'),
                   icon: const Icon(Icons.close_rounded, size: 20),
-                  onPressed: closing || rows.isEmpty ? null : _disconnectAll,
+                  onPressed: closing || rows.isEmpty || _scope == _Scope.closed
+                      ? null
+                      : _disconnectAll,
                 ),
               ])
                 SizedBox.square(
@@ -848,69 +893,55 @@ class _NativeConnectionsState extends State<NativeConnections> {
   }
 
   Widget _searchField() => PanelSearchField(
+        key: const ValueKey('connections_search'),
         active: widget.active,
         controller: _search,
-        style: Theme.of(context).textTheme.bodySmall,
         decoration: InputDecoration(
-          hintText: tr('搜索'),
-          hintMaxLines: 1,
-          isDense: true,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 9, vertical: 11),
-          prefixIconConstraints: const BoxConstraints(minWidth: 28),
-          prefixIcon:
-              _search.text.isEmpty ? const Icon(Icons.search, size: 17) : null,
-          suffixIconConstraints: const BoxConstraints(minWidth: 28),
-          suffixIcon: _search.text.isEmpty
-              ? null
-              : SizedBox.square(
-                  dimension: 32,
-                  child: AppIconButton(
+            hintText: tr('搜索连接'),
+            isDense: true,
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _search.text.isEmpty
+                ? null
+                : AppIconButton(
                     tooltip: tr('清空'),
-                    icon: const Icon(Icons.close, size: 16),
-                    onPressed: () => setState(_search.clear),
-                  ),
-                ),
-        ),
+                    icon: const Icon(Icons.close),
+                    onPressed: () => setState(_search.clear))),
         onChanged: (_) => setState(() {}),
       );
 
   @override
   Widget build(BuildContext context) {
-    final rawLines = _layout?['config/connection-card-lines'];
-    final lines = rawLines == null
-        ? const <List<String>>[]
-        : (jsonDecode(rawLines) as List)
-            .map((line) => (line as List).cast<String>())
-            .toList();
-    final selectedRows = [
-      if (_scope != _Scope.closed) ...rows,
-      if (_scope != _Scope.active) ..._closed.values,
-    ];
-    final sources = selectedRows
-        .map((row) => _sourceLabel(row.entry))
-        .where((ip) => ip.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
+    final lines = _lines;
     final search = _search.text.trim().toLowerCase();
-    final visible = selectedRows.where((row) {
-      final c = row.entry;
-      if (_source != null && _source != _sourceLabel(c)) return false;
-      final values = [
-        c.host,
-        _sourceLabel(c),
-        c.type,
-        c.destinationIp,
-        c.rule,
-        c.chain,
-        c.process
-      ];
-      return search.isEmpty ||
-          values.any((value) => value.toLowerCase().contains(search));
-    }).toList()
-      ..sort(_compare);
+    final viewKey =
+        (_dataVersion, _scope, _source, search, _order, _descending, _layout);
+    if (_viewKey != viewKey) {
+      _viewKey = viewKey;
+      final sources = <String>{};
+      final visible = <_Row>[];
+      void collect(Iterable<_Row> entries) {
+        for (final row in entries) {
+          final label = _sourceLabel(row.entry);
+          if (label.isNotEmpty) sources.add(label);
+          if (_source != null && label != _source) continue;
+          if (search.isEmpty || _searchable(row.entry).contains(search)) {
+            visible.add(row);
+          }
+        }
+      }
 
+      if (_scope != _Scope.closed) collect(rows);
+      if (_scope != _Scope.active) collect(_closed.values);
+      if (sources.length != _sourceSet.length ||
+          !_sourceSet.containsAll(sources)) {
+        _sourceSet = sources;
+        _sources = sources.toList()..sort();
+      }
+      _sort(visible);
+      _visible = visible;
+    }
+    final visible = _visible;
+    final sources = _sources;
     return Scaffold(
       appBar: AppBar(
         scrolledUnderElevation: 0,
@@ -920,57 +951,74 @@ class _NativeConnectionsState extends State<NativeConnections> {
       body: SafeArea(
         bottom: false,
         child: Column(children: [
-          PanelToolbar(
-              child: LayoutBuilder(
-                  builder: (_, constraints) =>
-                      _controls(visible, sources, constraints))),
+          ColoredBox(
+              color: Theme.of(context).colorScheme.surface,
+              child: _controls(visible, sources)),
           Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: CustomScrollView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                slivers: [
-                  if (failed && !_paused)
-                    SliverToBoxAdapter(
-                      child: Center(
-                        child: AppActionButton(
-                            variant: AppButtonVariant.text,
-                            onPressed: _refresh,
-                            child: Text(tr('重试'))),
-                      ),
-                    ),
-                  if (_layout == null || visible.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Center(
-                        child: _layout == null || (loading && !_paused)
-                            ? const CircularProgressIndicator()
-                            : Text(tr(failed ? '操作失败，请重试' : '没有匹配的连接')),
-                      ),
-                    )
-                  else
-                    SliverPadding(
-                      padding: const EdgeInsets.only(top: 10),
-                      sliver: SliverList.separated(
-                        itemCount: visible.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (_, index) {
-                          final row = visible[index];
-                          return KeyedSubtree(
-                            key: ValueKey(row.entry.id),
-                            child: _card(row, lines),
-                          );
-                        },
-                      ),
-                    ),
+            child: CustomScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                PanelToolbar.floatingSearch(context,
+                    child: Center(child: _searchField())),
+                if (failed && !_paused)
                   SliverToBoxAdapter(
-                    child: SizedBox(
-                        height: AdaptiveScrollPadding.page(context, bottom: 12)
-                            .bottom),
+                    child: Center(
+                      child: AppActionButton(
+                          variant: AppButtonVariant.text,
+                          onPressed: _refresh,
+                          child: Text(tr('重试'))),
+                    ),
                   ),
-                ],
-              ),
+                if (_layout == null || visible.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: _layout == null || (loading && !_paused)
+                          ? const CircularProgressIndicator()
+                          : Column(mainAxisSize: MainAxisSize.min, children: [
+                              Text(tr(failed
+                                  ? '操作失败，请重试'
+                                  : search.isNotEmpty
+                                      ? '没有匹配的连接'
+                                      : _source != null
+                                          ? '当前来源暂无连接'
+                                          : _scope == _Scope.closed
+                                              ? '暂无已关闭的连接'
+                                              : _scope == _Scope.active
+                                                  ? '暂无活动连接'
+                                                  : '暂无连接')),
+                              if (search.isNotEmpty || _source != null)
+                                AppActionButton(
+                                    variant: AppButtonVariant.text,
+                                    onPressed: () => setState(() {
+                                          _source = null;
+                                          _search.clear();
+                                        }),
+                                    child: Text(tr('清除筛选'))),
+                            ]),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                    sliver: SliverList.separated(
+                      itemCount: visible.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (_, index) {
+                        final row = visible[index];
+                        return KeyedSubtree(
+                          key: ValueKey(row.entry.id),
+                          child: _card(row, lines),
+                        );
+                      },
+                    ),
+                  ),
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                      height: AdaptiveScrollPadding.page(context, bottom: 12)
+                          .bottom),
+                ),
+              ],
             ),
           ),
         ]),

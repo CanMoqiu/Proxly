@@ -75,6 +75,36 @@ class _RouteFeedbackPage extends StatelessWidget {
 }
 
 void main() {
+  testWidgets('visible notices follow theme changes with a shared border',
+      (tester) async {
+    final key = GlobalKey();
+    Widget app(ThemeData theme) =>
+        MaterialApp(theme: theme, home: Scaffold(key: key));
+    await tester.pumpWidget(app(AppTheme.light()));
+    for (final tone in AppFeedbackTone.values) {
+      AppFeedback.showSnackBar(key.currentContext!, tone.name, tone: tone);
+    }
+    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+      await tester.pumpWidget(app(theme));
+      await tester.pumpAndSettle();
+      final palette = theme.extension<AppPalette>()!;
+      final banners = tester.widgetList<Material>(
+          find.byKey(const ValueKey('app_feedback_banner')));
+      expect(banners, hasLength(4));
+      for (final banner in banners) {
+        expect(banner.color, palette.surface);
+        expect((banner.shape as RoundedRectangleBorder).side.color,
+            palette.border);
+      }
+      expect(
+          tester
+              .widget<Icon>(find.byIcon(Icons.check_circle_outline_rounded))
+              .color,
+          palette.success);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('feedback clears the bottom navigation and device safe area',
       (tester) async {
     tester.view.physicalSize = const Size(390, 800);

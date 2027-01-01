@@ -1,3 +1,9 @@
+import '../features/app_configuration/app_configuration_actions.dart';
+import '../features/app_configuration/app_configuration.dart';
+import '../main.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_buttons.dart';
+import '../widgets/app_feedback.dart';
 import '../services/connection_panel_preferences.dart';
 import 'proxy_page.dart';
 import 'connections_page.dart';
@@ -28,7 +34,12 @@ import '../widgets/app_bottom_navigation_bar.dart';
 import '../widgets/update_dialog.dart';
 
 class MainShell extends StatefulWidget {
-  const MainShell({super.key, this.detectionSession, this.backgroundClock});
+  const MainShell(
+      {super.key,
+      this.detectionSession,
+      this.backgroundClock,
+      this.readSetupBackup});
+  final Future<AppConfiguration?> Function(ConnectionSettings)? readSetupBackup;
   final RouterDetectionSession? detectionSession;
   final DateTime Function()? backgroundClock;
 
@@ -38,6 +49,8 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell>
     with RouteAware, WidgetsBindingObserver {
+  final _settingsKey = GlobalKey<SettingsPageState>();
+  bool _checkingLeave = false;
   int _currentIndex = 0;
   final Set<int> _visitedTabs = {0};
   bool _web = false;
@@ -48,6 +61,7 @@ class _MainShellState extends State<MainShell>
   bool _routeVisible = true;
   bool _showConsoleButton = false;
   Timer? _updateCheckTimer;
+  UpdateInfo? _pendingUpdate;
   bool _initialUpdateCheckPending = false;
   late final _resumeState = WebPanelResumeState(now: widget.backgroundClock);
   int _deviceViewEpoch = 0;
@@ -56,6 +70,113 @@ class _MainShellState extends State<MainShell>
           RouterTool.generic;
   RouterDetectionSession get _detection =>
       widget.detectionSession ?? RouterDetectionSession.instance;
+
+  // Only the first shell after setup may discover a router backup.
+  int? _setupGeneration;
+  bool _backupStarted = false;
+  AppConfiguration? _pendingBackup;
+  bool _passWallConnected = false;
+
+  bool get _setupCurrent =>
+      mounted &&
+      _setupGeneration != null &&
+      _setupGeneration == ConnectionSettingsStore.instance.deviceGeneration;
+  bool get _connected => _tool == RouterTool.passWall
+      ? _passWallConnected
+      : ControllerConnectionState.instance.phase ==
+          ControllerConnectionPhase.online;
+
+  void _checkSetupBackup() {
+    if (!_setupCurrent ||
+        !_connected ||
+        !_resumeState.foreground ||
+        !_routeVisible) {
+      return;
+    }
+    if (!_backupStarted) {
+      _backupStarted = true;
+      unawaited(_readSetupBackup());
+    } else if (_pendingBackup != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _offerSetupBackup());
+      WidgetsBinding.instance.scheduleFrame();
+    }
+  }
+
+  Future<void> _readSetupBackup() async {
+    try {
+      final device = await ConnectionSettingsStore.instance.load();
+      if (!_setupCurrent || device.sshPassword.isEmpty) return;
+      if (!_connected || !_resumeState.foreground) {
+        _backupStarted = false;
+        return;
+      }
+      final backup = await widget.readSetupBackup!(device);
+      if (!_setupCurrent || backup == null) return;
+      _pendingBackup = backup;
+      _checkSetupBackup();
+    } catch (_) {
+      // Discovery is optional. Manual imports still report transfer errors.
+    }
+  }
+
+  Future<void> _offerSetupBackup() async {
+    final backup = _pendingBackup;
+    if (!_setupCurrent ||
+        backup == null ||
+        !_connected ||
+        !_resumeState.foreground ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final device = ConnectionSettingsStore.instance.activeDevice;
+    if (device == null || device.isDemo) return;
+    _pendingBackup = null;
+    final restore = await AppPopup.dialog<bool>(
+      context: context,
+      builder: (context) => AppDialog(
+        title: Text(tr('从软路由恢复')),
+        content: Text(
+            '${device.host}\n\n${tr("发现 Proxly 备份。恢复应用偏好、代理组图标和其他设备？本次填写的连接信息会保留。")}'),
+        actions: [
+          AppActionButton(
+              variant: AppButtonVariant.text,
+              onPressed: () => AppPopup.close(context, false),
+              child: Text(tr('跳过'))),
+          AppActionButton(
+              onPressed: () => AppPopup.close(context, true),
+              child: Text(tr('恢复'))),
+        ],
+      ),
+    );
+    if (!mounted || !_setupCurrent || restore != true) return;
+    try {
+      final chosen = await AppConfigurationActions.resolveIcons(context, backup,
+          firstId: device.id, generation: _setupGeneration);
+      if (!_setupCurrent || chosen == null) return;
+      await chosen.restoreAfterConnection(device.id, _setupGeneration!);
+      final prefs = await SharedPreferences.getInstance();
+      await AppLocaleController.instance.load();
+      await _loadPrefs();
+      if (!mounted) return;
+      ProxlyApp.setThemeModeOf(
+          context, AppTheme.modeFromPreference(prefs.getString('theme_mode')));
+      ProxlyApp.setBallVisibilityOf(
+          context, prefs.getBool('show_floating_ball') ?? false);
+      setState(() => _deviceViewEpoch++);
+      if (chosen.iconCount > 0) {
+        AppFeedback.showSnackBar(
+            context, AppConfigurationActions.importSummary(chosen),
+            tone: chosen.skippedIconCount > 0
+                ? AppFeedbackTone.warning
+                : AppFeedbackTone.success);
+      }
+    } catch (_) {
+      if (mounted) {
+        AppFeedback.showSnackBar(context, tr('从软路由导入失败'),
+            tone: AppFeedbackTone.error);
+      }
+    }
+  }
 
   bool get _canWarm =>
       mounted &&
@@ -93,9 +214,11 @@ class _MainShellState extends State<MainShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       UpdateService.instance.installerReturned();
+      unawaited(_offerUpdate());
     }
     final foreground = _resumeState.foreground;
     _resumeState.didChangeState(state);
+    _checkSetupBackup();
     if (foreground != _resumeState.foreground) setState(() {});
     _scheduleWarmup();
     final elapsed = state == AppLifecycleState.resumed
@@ -126,11 +249,18 @@ class _MainShellState extends State<MainShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.readSetupBackup != null) {
+      _setupGeneration = ConnectionSettingsStore.instance.deviceGeneration;
+      ControllerConnectionState.instance.addListener(_checkSetupBackup);
+    }
     ControllerConnectionState.instance.addListener(_scheduleWarmup);
     ConnectionSettingsStore.instance.addListener(_handleDeviceSettings);
     _loadPrefs();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _refreshBackendOnLaunch();
+      if (mounted) {
+        _refreshBackendOnLaunch();
+        _checkSetupBackup();
+      }
     });
     if (AppPlatform.supportsUpdateChecks) {
       _initialUpdateCheckPending = true;
@@ -151,7 +281,23 @@ class _MainShellState extends State<MainShell>
     _updateCheckTimer?.cancel();
     _updateCheckTimer = null;
     final info = await UpdateService.instance.checkForUpdate(silent: true);
-    if (info != null && mounted && _resumeState.foreground) {
+    if (info == null || !mounted) return;
+    _pendingUpdate = info;
+    await _offerUpdate();
+  }
+
+  Future<void> _offerUpdate() async {
+    final info = _pendingUpdate;
+    if (info == null || !mounted) return;
+    final service = UpdateService.instance;
+    final enabled = await service.isAutomaticCheckEnabled();
+    if (!mounted || info != _pendingUpdate) return;
+    if (!enabled || service.availableUpdate.value != info) {
+      _pendingUpdate = null;
+      return;
+    }
+    if (_resumeState.foreground && ModalRoute.of(context)?.isCurrent == true) {
+      _pendingUpdate = null;
       AppPopup.dialog(
         context: context,
         builder: (_) => UpdateDialog(info: info, autoTriggered: true),
@@ -168,6 +314,9 @@ class _MainShellState extends State<MainShell>
   @override
   void didPopNext() {
     setState(() => _routeVisible = true);
+    _checkSetupBackup();
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => unawaited(_offerUpdate()));
     _loadPrefs();
   }
 
@@ -180,6 +329,7 @@ class _MainShellState extends State<MainShell>
   @override
   void dispose() {
     shellRouteObserver.unsubscribe(this);
+    ControllerConnectionState.instance.removeListener(_checkSetupBackup);
     _warmupTimer?.cancel();
     ControllerConnectionState.instance.removeListener(_scheduleWarmup);
     WebPanelSync.instance.proxyTabActive = false;
@@ -282,6 +432,10 @@ class _MainShellState extends State<MainShell>
     final epoch = _deviceViewEpoch;
     return [
       HomePage(
+          onPassWallConnected: () {
+            _passWallConnected = true;
+            _checkSetupBackup();
+          },
           key: ValueKey(('home', _deviceViewEpoch)),
           showConsoleButton: _showConsoleButton,
           routerTool: _tool,
@@ -309,7 +463,7 @@ class _MainShellState extends State<MainShell>
             active:
                 _currentIndex == 2 && _routeVisible && _resumeState.foreground),
       if (_visitedTabs.contains(3))
-        SettingsPage(active: _currentIndex == 3)
+        SettingsPage(key: _settingsKey, active: _currentIndex == 3)
       else
         const SizedBox.shrink(),
     ];
@@ -339,9 +493,36 @@ class _MainShellState extends State<MainShell>
                   : AppBottomNavigationBar(
                       currentIndex: _currentIndex,
                       showProxyTabs: _tool.supportsWebPanels,
-                      onTap: (index) {
+                      onTap: (index) async {
                         FocusManager.instance.primaryFocus?.unfocus();
-                        if (index == _currentIndex) return;
+                        if (index == _currentIndex || _checkingLeave) return;
+                        if (_currentIndex == 3 &&
+                            _settingsKey.currentState?.hasUnsavedChanges ==
+                                true) {
+                          _checkingLeave = true;
+                          try {
+                            final discard = await AppPopup.dialog<bool>(
+                                context: context,
+                                builder: (ctx) => AppDialog(
+                                        title: Text(tr('放弃修改')),
+                                        content: Text(tr('放弃后将无法恢复未保存的修改。')),
+                                        actions: [
+                                          AppActionButton(
+                                              variant: AppButtonVariant.text,
+                                              onPressed: () =>
+                                                  AppPopup.close(ctx, false),
+                                              child: Text(tr('继续编辑'))),
+                                          AppActionButton(
+                                              variant: AppButtonVariant.danger,
+                                              onPressed: () =>
+                                                  AppPopup.close(ctx, true),
+                                              child: Text(tr('放弃修改'))),
+                                        ]));
+                            if (!mounted || discard != true) return;
+                          } finally {
+                            _checkingLeave = false;
+                          }
+                        }
                         final previous = _currentIndex;
                         setState(() {
                           _currentIndex = index;

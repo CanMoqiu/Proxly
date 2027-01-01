@@ -13,7 +13,12 @@ import '../../theme/app_theme.dart';
 import '../../widgets/adaptive_ui.dart';
 import '../../widgets/app_buttons.dart';
 
-typedef _Log = ({DateTime time, String level, String message});
+class _Log {
+  _Log(this.time, this.level, this.message);
+  final DateTime time;
+  final String level, message;
+  late final String searchable = message.toLowerCase();
+}
 
 class ControllerLogsPage extends StatefulWidget {
   const ControllerLogsPage({super.key, this.openLogs});
@@ -142,13 +147,12 @@ class _ControllerLogsPageState extends State<ControllerLogsPage>
         };
         if (!_levels.containsKey(severity)) return;
         final first = _logs.isEmpty;
-        _logs.addFirst(
-            (time: DateTime.now(), level: severity, message: message));
+        _logs.addFirst(_Log(DateTime.now(), severity, message));
         if (_logs.length > 500) _logs.removeLast();
         if (first) {
           setState(() {});
         } else {
-          _repaint ??= Timer(const Duration(milliseconds: 32), () {
+          _repaint ??= Timer(const Duration(milliseconds: 100), () {
             _repaint = null;
             if (mounted) setState(() {});
           });
@@ -172,7 +176,7 @@ class _ControllerLogsPageState extends State<ControllerLogsPage>
     final rows = _logs
         .where((log) =>
             (_level.isEmpty || log.level == _level) &&
-            log.message.toLowerCase().contains(_query))
+            (_query.isEmpty || log.searchable.contains(_query)))
         .toList();
     final palette = AppPalette.of(context);
     return Scaffold(

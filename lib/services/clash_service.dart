@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../l10n/app_locale.dart';
-import 'app_platform.dart';
 import 'clash_host_validator.dart';
 import 'connection_settings_store.dart';
 import 'controller_connection_state.dart';
@@ -134,6 +133,7 @@ class ConnectionEntry {
   final String sniffHost;
   final String destinationIp;
   final String destinationPort;
+  final String geoip;
   final String remoteDestination;
   final String network;
   final String type;
@@ -168,6 +168,7 @@ class ConnectionEntry {
     required this.sniffHost,
     required this.destinationIp,
     required this.destinationPort,
+    this.geoip = '',
     required this.remoteDestination,
     required this.network,
     required this.type,
@@ -342,21 +343,30 @@ class ClashService {
   }
 
   Future<void> selectProxy(String group, String node) =>
-      _putProxy('/proxies/${_panelSegment(group)}', {'name': node});
+      _putPanelResource('/proxies/${_panelSegment(group)}', {'name': node});
 
   Future<void> updateProxyProvider(String name) =>
-      _putProxy('/providers/proxies/${_panelSegment(name)}', null);
+      _putPanelResource('/providers/proxies/${_panelSegment(name)}', null);
 
-  Future<void> _putProxy(String path, Map<String, String>? data) =>
-      _remote(() async {
-        await ensureConfigLoaded();
-        final config = _requireControllerConfig();
-        final response = await _sendControllerRequest(
-            'PUT', Uri.parse('http://${config.host}$path'), config.headers,
-            body: data == null ? null : jsonEncode(data),
-            timeout: const Duration(seconds: 20));
-        _ensureControllerSuccess(response);
-      });
+  Future<void> updateRuleProvider(String name) =>
+      _putPanelResource('/providers/rules/${_panelSegment(name)}', null);
+
+  Future<void> _putPanelResource(String path, Map<String, String>? data) {
+    final store = ConnectionSettingsStore.instance;
+    final generation = store.deviceGeneration;
+    return _remote(() async {
+      await ensureConfigLoaded();
+      if (generation != store.deviceGeneration) {
+        throw StateError('Controller changed');
+      }
+      final config = _requireControllerConfig();
+      final response = await _sendControllerRequest(
+          'PUT', Uri.parse('http://${config.host}$path'), config.headers,
+          body: data == null ? null : jsonEncode(data),
+          timeout: const Duration(seconds: 20));
+      _ensureControllerSuccess(response);
+    });
+  }
 
   Future<String> getProxyMode() async {
     final data = await _get('/configs', (value) => value);
@@ -611,7 +621,7 @@ class ClashService {
       {bool includeConnections = true}) {
     return _getParsed('/connections', (response) {
       // Large connection lists can make a single poll miss a rendering frame.
-      if (AppPlatform.isAndroid && response.bodyBytes.length >= 64 * 1024) {
+      if (response.bodyBytes.length >= 64 * 1024) {
         return compute(
           _decodeTrafficSnapshot,
           (
@@ -632,67 +642,144 @@ class ClashService {
     final response = http.Response.bytes(data.bytes, 200, headers: {
       if (data.contentType case final contentType?) 'content-type': contentType,
     });
-    return _parseTrafficSnapshot(jsonDecode(response.body),
+    final body = response.body;
+    if (!data.includeConnections) {
+      final summary = _summaryOnly(body);
+      if (summary != null) return summary;
+    }
+    return _parseTrafficSnapshot(jsonDecode(body),
         includeConnections: data.includeConnections);
   }
+
+  // A standard controller returns a flat envelope with a single details
+  // array. Count its objects without allocating a map for every connection.
+  // Unknown envelope shapes go through the full decoder.
+  static Map<String, dynamic>? _summaryOnly(String body) {
+    final match = RegExp(
+            r'^\s*\{\s*(?:"[a-zA-Z]+"\s*:\s*\d+\s*,\s*)*"connections"\s*:\s*\[')
+        .firstMatch(body);
+    if (match == null) return null;
+    var depth = 0, count = 0, quoted = false, expectObject = true;
+    for (var i = match.end; i < body.length; i++) {
+      final c = body.codeUnitAt(i);
+      if (quoted) {
+        if (c == 92) {
+          i++;
+        } else if (c == 34) {
+          quoted = false;
+        }
+        continue;
+      }
+      if (depth > 0) {
+        if (c == 34) {
+          quoted = true;
+        }
+        if (c == 123) {
+          depth++;
+        }
+        if (c == 125) {
+          depth--;
+        }
+        continue;
+      }
+      if (c == 32 || c == 9 || c == 10 || c == 13) continue;
+      if (c == 123 && expectObject) {
+        depth++;
+        count++;
+        expectObject = false;
+        continue;
+      }
+      if (c == 44 && !expectObject) {
+        expectObject = true;
+        continue;
+      }
+      if (c != 93 || (count > 0 && expectObject)) return null;
+      final envelope =
+          jsonDecode(body.substring(0, match.end) + body.substring(i));
+      return {
+        ..._parseTrafficSnapshot(envelope, includeConnections: false),
+        'count': count
+      };
+    }
+    return null;
+  }
+
+  static String _text(Object? value) => value is String ? value : '';
+  static int _bytes(Object? value) =>
+      value is int ? value : int.tryParse('$value') ?? 0;
 
   static Map<String, dynamic> _parseTrafficSnapshot(Map<String, dynamic> data,
       {required bool includeConnections}) {
     final conns = data['connections'] as List? ?? [];
     final totals = {
-      'downloadTotal': data['downloadTotal'] ?? 0,
-      'uploadTotal': data['uploadTotal'] ?? 0,
+      'downloadTotal': _bytes(data['downloadTotal']),
+      'uploadTotal': _bytes(data['uploadTotal']),
       'count': conns.length,
     };
     if (!includeConnections) return totals;
     return {
       ...totals,
-      'connections': conns.map((c) {
-        final meta = c['metadata'] as Map<String, dynamic>? ?? {};
-        final host = (meta['host'] as String?)?.isNotEmpty == true
-            ? meta['host'] as String
-            : '${meta['destinationIP'] ?? ''}:${meta['destinationPort'] ?? ''}';
-        final network = (meta['network'] as String? ?? 'tcp').toUpperCase();
-        final chains = (c['chains'] as List? ?? []).cast<String>();
+      'connections': conns.whereType<Map<String, dynamic>>().map((c) {
+        final meta = c['metadata'] is Map ? c['metadata'] as Map : const {};
+        final address = _text(meta['destinationIP']);
+        final port = (meta['destinationPort'] ?? '').toString();
+        final domain = _text(meta['host']);
+        final host = domain.isNotEmpty
+            ? domain
+            : address.isEmpty
+                ? '—'
+                : port.isEmpty
+                    ? address
+                    : address.contains(':') && !address.startsWith('[')
+                        ? '[$address]:$port'
+                        : '$address:$port';
+        final network =
+            (meta['network'] is String ? meta['network'] as String : 'tcp')
+                .toUpperCase();
+        final chains = (c['chains'] is List ? c['chains'] as List : const [])
+            .whereType<String>()
+            .toList();
         final chainStr = chains.length > 1
             ? chains.reversed.join(' → ')
             : chains.isNotEmpty
                 ? chains.first
                 : 'DIRECT';
-        final rule = c['rule'] as String? ?? '';
-        final rulePayload = c['rulePayload'] as String? ?? '';
+        final rule = _text(c['rule']);
+        final rulePayload = _text(c['rulePayload']);
         final ruleDisplay = rule.isNotEmpty && rulePayload.isNotEmpty
             ? '$rule: $rulePayload'
             : rule;
-        final id = c['id'] as String? ?? '';
-        final sourceIp = meta['sourceIP'] as String? ?? '';
+        final id = _text(c['id']);
+        final sourceIp = _text(meta['sourceIP']);
         final sourcePort = (meta['sourcePort'] ?? '').toString();
-        final destinationIp = meta['destinationIP'] as String? ?? '';
+        final destinationIp = _text(meta['destinationIP']);
         final destinationPort = (meta['destinationPort'] ?? '').toString();
-        final remoteDestination = meta['remoteDestination'] as String? ?? '';
-        final sniffHost = meta['sniffHost'] as String? ?? '';
-        final type = meta['type'] as String? ?? '';
-        final inboundName = meta['inboundName'] as String? ?? '';
-        final inboundIp = meta['inboundIP'] as String? ?? '';
+        final remoteDestination = _text(meta['remoteDestination']);
+        final sniffHost = _text(meta['sniffHost']);
+        final type = _text(meta['type']);
+        final inboundName = _text(meta['inboundName']);
+        final inboundIp = _text(meta['inboundIP']);
         final inboundPort = (meta['inboundPort'] ?? '').toString();
-        final process = meta['process'] as String? ?? '';
-        final dnsMode = meta['dnsMode'] as String? ?? '';
+        final process = _text(meta['process']);
+        final dnsMode = _text(meta['dnsMode']);
         final chainList = chains.isEmpty
             ? ['DIRECT']
             : chains.length == 1
                 ? chains.toList()
                 : chains.reversed.toList();
-        final providerChains = (c['providerChains'] as List? ?? [])
+        final providerChains = (c['providerChains'] is List
+                ? c['providerChains'] as List
+                : const [])
             .map((e) => e?.toString() ?? '')
             .toList();
-        final startStr = c['start'] as String? ?? '';
+        final startStr = _text(c['start']);
         final startTime = startStr.isNotEmpty
             ? DateTime.tryParse(startStr) ?? DateTime.now()
             : DateTime.now();
-        final upload = c['upload'] as int? ?? 0;
-        final download = c['download'] as int? ?? 0;
-        final apiUpSpeed = c['uploadSpeed'] as int? ?? 0;
-        final apiDownSpeed = c['downloadSpeed'] as int? ?? 0;
+        final upload = _bytes(c['upload']);
+        final download = _bytes(c['download']);
+        final apiUpSpeed = _bytes(c['uploadSpeed']);
+        final apiDownSpeed = _bytes(c['downloadSpeed']);
         return ConnectionEntry(
           id: id,
           sourceIp: sourceIp,
@@ -701,6 +788,13 @@ class ClashService {
           sniffHost: sniffHost,
           destinationIp: destinationIp,
           destinationPort: destinationPort,
+          geoip: [
+            if (meta['destinationGeoIP'] case final List countries)
+              ...countries.whereType<String>()
+            else if (meta['destinationGeoIP'] case final String country)
+              country,
+            if (meta['destinationIPASN'] case final String asn) asn,
+          ].where((part) => part.trim().isNotEmpty).join(' · '),
           remoteDestination: remoteDestination,
           network: network,
           type: type,

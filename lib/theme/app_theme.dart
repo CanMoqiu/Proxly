@@ -59,30 +59,45 @@ class AppPalette extends ThemeExtension<AppPalette> {
   });
 
   static const light = AppPalette(
-    pageBackground: Color(0xFFF3F5F9),
+    pageBackground: Color(0xFFF3F5F8),
     surface: Color(0xFFFFFFFF),
-    inputBackground: Color(0xFFEEF1F6),
+    inputBackground: Color(0xFFF4F5F7),
     textPrimary: Color(0xFF1B2029),
     textSecondary: Color(0xFF555F70),
     textDisabled: Color(0xFF868D99),
-    border: Color(0xFFDBE0E9),
+    border: Color(0xFFE6E9ED),
     success: Color(0xFF107455),
     warning: Color(0xFF936000),
     error: Color(0xFFB43540),
   );
 
   static const dark = AppPalette(
-    pageBackground: Color(0xFF111419),
-    surface: Color(0xFF23262C),
-    inputBackground: Color(0xFF30343B),
+    pageBackground: Color(0xFF111215),
+    surface: Color(0xFF202125),
+    inputBackground: Color(0xFF282A2F),
     textPrimary: Color(0xFFF4F5F8),
     textSecondary: Color(0xFFB2BBCB),
     textDisabled: Color(0xFF868E9D),
-    border: Color(0xFF424751),
+    border: Color(0xFF393B41),
     success: Color(0xFF77D7B4),
     warning: Color(0xFFF2C36F),
     error: Color(0xFFFFA9AE),
   );
+
+  Color latency(int milliseconds, {int low = 400, int medium = 800}) =>
+      milliseconds < low
+          ? success
+          : milliseconds < medium
+              ? warning
+              : error;
+
+  static ({Color background, Color text}) codeColors(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? (background: const Color(0xFF2D2D2D), text: const Color(0xFFCE9178))
+          : (
+              background: const Color(0xFFF3F3F3),
+              text: const Color(0xFFAF4B4B)
+            );
 
   static AppPalette of(BuildContext context) {
     final theme = Theme.of(context);
@@ -298,25 +313,18 @@ abstract final class AppTheme {
     );
     final dark = brightness == Brightness.dark;
     final neutral = dark ? AppPalette.dark : AppPalette.light;
-    final card = dark ? const Color(0xff202125) : Colors.white;
-    final page = black
-        ? Colors.black
-        : dark
-            ? const Color(0xff111215)
-            : const Color(0xfff3f5f8);
+    final card = neutral.surface;
+    final page = black ? Colors.black : neutral.pageBackground;
     final button = dark ? const Color(0xff2e3035) : const Color(0xfff1f3f6);
-    final block = dark ? const Color(0xff282a2f) : const Color(0xfff4f5f7);
+    final block = neutral.inputBackground;
     final selected = Color.alphaBlend(
         generated.normalAction.fill.withValues(alpha: dark ? .18 : .12), block);
     final palette = neutral.copyWith(
       pageBackground: page,
-      surface: card,
-      inputBackground: block,
       textPrimary: generated.onSurface,
       textSecondary: generated.onSurfaceVariant,
       textDisabled:
           Color.alphaBlend(generated.onSurface.withValues(alpha: .38), card),
-      border: dark ? const Color(0xff393b41) : const Color(0xffe6e9ed),
       error: generated.error,
     );
     final floating = dark ? block : card;
@@ -326,6 +334,7 @@ abstract final class AppTheme {
       surfaceContainerLow: card,
       surfaceContainer: block,
       surfaceContainerHigh: button,
+      outlineVariant: palette.border,
       primaryContainer: selected,
       onPrimaryContainer: dark ? Colors.blue.shade200 : Colors.blue.shade800,
     );
@@ -543,7 +552,9 @@ extension ActionColors on ColorScheme {
   // Bright blue is a fill. Small text on light surfaces needs a deeper tone.
   Color get accentInk =>
       brightness == Brightness.light ? const Color(0xff0866bc) : primary;
-  Color get successGreen => Colors.green;
+  Color get successGreen =>
+      (brightness == Brightness.dark ? AppPalette.dark : AppPalette.light)
+          .success;
   Color get sliderFill => brightness == Brightness.dark
       ? const Color(0xff404248)
       : const Color(0xffe7e9ed);

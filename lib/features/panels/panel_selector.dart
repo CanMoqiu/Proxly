@@ -54,7 +54,7 @@ class PanelSelector extends StatelessWidget {
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: palette.inputBackground,
-        borderRadius: BorderRadius.circular(15),
+        borderRadius: AppControlLayout.buttonRadius,
         border: Border.all(color: palette.border, width: .5),
       ),
       child: SlidingSelector(
@@ -171,6 +171,27 @@ class PanelToolbar extends StatelessWidget {
   final Widget child;
 
   static const shadowHeight = 6.0;
+
+  static SliverAppBar floatingSearch(BuildContext context,
+          {required Widget child}) =>
+      SliverAppBar(
+        primary: false,
+        floating: true,
+        snap: true,
+        toolbarHeight: 60 +
+            shadowHeight +
+            (MediaQuery.textScalerOf(context).scale(16) - 16)
+                .clamp(0.0, double.infinity),
+        automaticallyImplyLeading: false,
+        titleSpacing: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: Colors.transparent,
+        flexibleSpace: PanelToolbar(
+            child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+          child: child,
+        )),
+      );
 
   @override
   Widget build(BuildContext context) {

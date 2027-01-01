@@ -100,13 +100,30 @@ class WebPanelCoreSettingsSyncScript {
 
         const originalSetItem = Storage.prototype.setItem;
         Storage.prototype.setItem = function(key, value) {
-          const result = originalSetItem.apply(this, arguments);
           if (this === window.localStorage) {
             markConfirmedImport(String(key), String(value));
+            // Keep pre-import state until Flutter validates and merges the batch.
+            if (window.__proxlyCoreImportPending && String(key).startsWith('config/')) return;
           }
-          return result;
+          return originalSetItem.apply(this, arguments);
         };
 
+        // The bundled file importer writes config entries synchronously in
+        // FileReader.onload, then reloads the document, just like core sync.
+        if (typeof FileReader === 'function') {
+          const read = FileReader.prototype.readAsText;
+          FileReader.prototype.readAsText = function(file) {
+            this.addEventListener('load', function() {
+              try {
+                const data=JSON.parse(this.result);
+                if (!data || !Object.keys(data).some(k=>k.startsWith('config/'))) return;
+                captureCandidate(data);
+                setTimeout(()=>{ if(candidate===data) candidate=null; },0);
+              } catch (_) {}
+            }, {capture:true, once:true});
+            return read.apply(this,arguments);
+          };
+        }
         const originalFetch = window.fetch;
         if (typeof originalFetch === 'function') {
           window.fetch = function(input, init) {

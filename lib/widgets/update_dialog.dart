@@ -256,6 +256,8 @@ class _AvailableContent extends StatelessWidget {
 
     final palette = AppPalette.of(context);
 
+    final code = AppPalette.codeColors(context);
+    final codeBackground = code.background;
     final mdStyle = MarkdownStyleSheet(
       p: TextStyle(fontSize: 13, color: hintColor, height: 1.5),
       h1: TextStyle(
@@ -278,11 +280,11 @@ class _AvailableContent extends StatelessWidget {
       code: TextStyle(
         fontSize: 12,
         fontFamily: 'monospace',
-        color: Theme.of(context).colorScheme.primary,
-        backgroundColor: palette.inputBackground,
+        color: code.text,
+        backgroundColor: codeBackground,
       ),
       codeblockDecoration: BoxDecoration(
-        color: palette.inputBackground,
+        color: codeBackground,
         borderRadius: BorderRadius.circular(6),
       ),
       listBullet: TextStyle(fontSize: 13, color: hintColor),
