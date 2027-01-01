@@ -83,6 +83,7 @@ def package(build_type, abi=None):
             'assets/flutter_assets/assets/icons/console.svg',
             'assets/flutter_assets/assets/fonts/JetBrainsMono-Regular.ttf',
             'assets/flutter_assets/assets/fonts/ProxlyFlags.woff2',
+            'assets/flutter_assets/assets/fonts/ProxlyFlags.png',
         ]
         for entry in required:
             assert entry in archive.namelist(), f'Missing resource: {entry}'

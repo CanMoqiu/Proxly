@@ -20,13 +20,17 @@ class GroupIcons {
   static String? flag(String name) =>
       name.characters.where(_flag.hasMatch).firstOrNull;
 
-  static Text emojiText(String emoji, {required double size}) => Text(
-        emoji,
-        style: TextStyle(
-          fontSize: size,
-          fontFamily: _flag.hasMatch(emoji) ? 'ProxlyFlags' : null,
-        ),
-      );
+  static Widget emojiText(String emoji, {required double size}) {
+    if (_flag.hasMatch(emoji)) {
+      final code =
+          String.fromCharCodes(emoji.runes.map((rune) => rune - 0x1F1E6 + 65));
+      final index = _FlagAtlas.indices[code];
+      if (index != null) {
+        return _FlagAtlas(emoji: emoji, index: index, size: size);
+      }
+    }
+    return Text(emoji, style: TextStyle(fontSize: size));
+  }
 
   static (String, String?) label(String name) {
     final parts = name.characters;
@@ -328,5 +332,68 @@ class _RenderInlineIconGap extends RenderShiftedBox {
     size = constraints.constrain(Size(icon.size.width + gap, icon.size.height));
     (icon.parentData! as BoxParentData).offset =
         Offset(_direction == TextDirection.rtl ? gap : 0, 0);
+  }
+}
+
+// The PNG uses a 16-column grid of 64 × 48 pixels, in this region order.
+// Using raster assets keeps native flag rendering independent of system fonts.
+class _FlagAtlas extends StatelessWidget {
+  const _FlagAtlas(
+      {required this.emoji, required this.index, required this.size});
+
+  static const _columns = 16;
+  static const _tileWidth = 64.0;
+  static const _tileHeight = 48.0;
+  static const _regionOrder = 'AC AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX '
+      'AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR '
+      'BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM '
+      'CN CO CP CR CU CV CW CX CY CZ DE DG DJ DK DM DO '
+      'DZ EA EC EE EG EH ER ES ET EU FI FJ FK FM FO FR '
+      'GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT '
+      'GU GW GY HK HM HN HR HT HU IC ID IE IL IM IN IO '
+      'IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR '
+      'KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC '
+      'MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU '
+      'MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU '
+      'NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY '
+      'QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK '
+      'SL SM SN SO SR SS ST SV SX SY SZ TA TC TD TF TG '
+      'TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM UN '
+      'US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA '
+      'ZM ZW';
+
+  static final indices = {
+    for (final (index, code) in _regionOrder.split(' ').indexed) code: index,
+  };
+  static final _rows = (indices.length + _columns - 1) ~/ _columns;
+
+  final String emoji;
+  final int index;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final height = MediaQuery.textScalerOf(context).scale(size);
+    final column = index % _columns;
+    final row = index ~/ _columns;
+    return SizedBox(
+      width: height * _tileWidth / _tileHeight,
+      height: height,
+      child: FittedBox(
+        child: Image.asset(
+          'assets/fonts/ProxlyFlags.png',
+          key: ValueKey(emoji),
+          width: _tileWidth,
+          height: _tileHeight,
+          fit: BoxFit.none,
+          alignment: Alignment(
+            2 * column / (_columns - 1) - 1,
+            2 * row / (_rows - 1) - 1,
+          ),
+          excludeFromSemantics: true,
+          errorBuilder: (context, error, stackTrace) => Text(emoji),
+        ),
+      ),
+    );
   }
 }

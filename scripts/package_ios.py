@@ -42,6 +42,7 @@ def package(app: Path, output: Path) -> Path:
         app / "Frameworks/App.framework/flutter_assets/assets/web_panel/index.html",
         app / "Frameworks/App.framework/flutter_assets/assets/fonts/JetBrainsMono-Regular.ttf",
         app / "Frameworks/App.framework/flutter_assets/assets/fonts/ProxlyFlags.woff2",
+        app / "Frameworks/App.framework/flutter_assets/assets/fonts/ProxlyFlags.png",
         app / "Frameworks/App.framework/flutter_assets/assets/app_icon.png",
         app / "Frameworks/App.framework/flutter_assets/assets/icons/console.svg",
         app / "en.lproj/InfoPlist.strings",
