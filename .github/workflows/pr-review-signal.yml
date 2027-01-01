@@ -1,0 +1,15 @@
+name: Proxly review signal
+
+on:
+  pull_request_review:
+    types: [submitted, dismissed, edited]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: github.repository == 'CanMoqiu/Proxly'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "A review changed. Reconcile using the trusted workflow."
