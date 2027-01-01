@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -118,7 +120,7 @@ void main() {
     expect(find.text('No matching rule providers'), findsOneWidget);
   });
 
-  testWidgets('policy flags appear once without proxy metadata',
+  testWidgets('native policy flags use the bundled atlas once on iOS',
       (tester) async {
     var reads = 0;
     final api = controller(MockClient((request) async {
@@ -133,11 +135,66 @@ void main() {
           })),
           200);
     }));
-    await tester.pumpWidget(MaterialApp(home: NativeRulesPage(service: api)));
+    const atlasPath = 'assets/fonts/ProxlyFlags.png';
+    final boundary = GlobalKey();
+    await tester.pumpWidget(RepaintBoundary(
+      key: boundary,
+      child: MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: NativeRulesPage(service: api),
+      ),
+    ));
     await tester.pumpAndSettle();
-    expect(find.text('🇨🇳'), findsOneWidget);
-    final flag = tester.widget<Text>(find.text('🇹🇼'));
-    expect(flag.style?.fontFamily, 'ProxlyFlags');
+    final context = tester.element(find.byType(NativeRulesPage));
+    await tester
+        .runAsync(() => precacheImage(const AssetImage(atlasPath), context));
+    await tester.pumpAndSettle();
+    for (final emoji in ['🇨🇳', '🇹🇼']) {
+      final match = find.byKey(ValueKey(emoji));
+      expect(match, findsOneWidget);
+      final flag = tester.widget<Image>(match);
+      expect((flag.image as AssetImage).assetName, atlasPath);
+      expect(find.text(emoji), findsNothing);
+    }
+    final taiwan = tester.getRect(find.byKey(const ValueKey('🇹🇼')));
+    await tester.runAsync(() async {
+      final render =
+          boundary.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      const scale = 3;
+      final image = await render.toImage(pixelRatio: scale.toDouble());
+      try {
+        final pixels =
+            (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!
+                .buffer
+                .asUint8List();
+        final width = image.width;
+        var red = 0;
+        var blue = 0;
+        for (var y = (taiwan.top * scale).ceil();
+            y < taiwan.bottom * scale;
+            y++) {
+          for (var x = (taiwan.left * scale).ceil();
+              x < taiwan.right * scale;
+              x++) {
+            final pixel = (y * width + x) * 4;
+            if (pixels[pixel] > 150 &&
+                pixels[pixel + 1] < 90 &&
+                pixels[pixel + 2] < 100) {
+              red++;
+            }
+            if (pixels[pixel] < 100 &&
+                pixels[pixel + 1] < 100 &&
+                pixels[pixel + 2] > 100) {
+              blue++;
+            }
+          }
+        }
+        expect(red, greaterThan(20));
+        expect(blue, greaterThan(10));
+      } finally {
+        image.dispose();
+      }
+    });
     expect(find.text('台湾', findRichText: true), findsOneWidget);
     expect(find.text('中国大陆', findRichText: true), findsOneWidget);
     expect(find.text('🇨🇳 中国大陆', findRichText: true), findsNothing);
