@@ -1,16 +1,15 @@
-name: Proxly PR approval
+name: Proxly 审批检查 / PR Approval
 
 on:
   pull_request_target:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review, edited, closed]
-  workflow_run:
-    workflows: [Proxly review signal]
-    types: [completed]
   push:
     branches: [main]
-  schedule:
-    - cron: '7,17,27,37,47,57 * * * *'
+  workflow_call:
+    secrets:
+      PR_APPROVAL_APP_KEY:
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -18,7 +17,8 @@ permissions:
 
 concurrency:
   group: proxly-pr-approval
-  cancel-in-progress: false
+  # Each synchronize or closed event can retire a different head commit.
+  queue: max
 
 jobs:
   reconcile:
@@ -27,8 +27,10 @@ jobs:
     timeout-minutes: 5
     environment: pr-approval
     steps:
-      - uses: actions/checkout@v4
+      # The App key is available only to code from the protected base branch.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
+          repository: CanMoqiu/Proxly
           ref: refs/heads/main
           persist-credentials: false
       - name: Synchronize approval checks
