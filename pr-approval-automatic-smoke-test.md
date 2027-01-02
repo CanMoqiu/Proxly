@@ -1,3 +1,3 @@
 # Automatic pull request approval smoke test
 
-Revision 1. This temporary verification fixture must not be merged.
+Revision 2. This new test commit must require approval again. Close and archive the test PR without merging it.
